@@ -73,6 +73,53 @@ export function backedOut(commits) {
   return out;
 }
 
+// Bugs with a backed-out patch that never landed again, with the time of the
+// latest such backout (a Map of bug -> ISO date). Unlike landed(), this is per
+// patch: another part of the bug still being in does not hide it. A patch has
+// landed again when a later landing of the bug has the same subject, ignoring
+// reviewers, approvals, "reland", case and punctuation, so a reland under a
+// reworded subject still counts as missing. A backout that quotes no subject
+// (the older "Backed out changeset" form), or names several bugs (a stack
+// backed out in one commit, which quotes only one patch's subject), is
+// answered by any later landing of the bug.
+export function notRelanded(commits) {
+  const ordered = byDate(commits);
+  const undone = undoneShas(ordered);
+  const open = new Map(); // bug -> subject key (null: any) -> backout date
+  for (const c of ordered) {
+    if (undone.has(c.sha)) continue;
+    const line = c.message.split("\n", 1)[0];
+    const [kind, bugs] = classify(c.message);
+    const original = innermostSubject(line);
+    for (const b of bugs) {
+      if (kind === "landing") {
+        open.get(b)?.delete(subjectKey(original ?? line));
+        open.get(b)?.delete(null);
+      } else if (kind === "backout") {
+        if (!open.has(b)) open.set(b, new Map());
+        open.get(b).set(original === null || bugs.length > 1 ? null : subjectKey(original), c.date);
+      }
+    }
+  }
+  return new Map([...open].filter(([, m]) => m.size).map(([b, m]) => [b, [...m.values()].sort().at(-1)]));
+}
+
+// The landing subject inside 'Revert "..."', unwrapping reverts of reverts, or
+// null when the line quotes none.
+function innermostSubject(line) {
+  let s = null;
+  for (let m = line.match(QUOTED); m; m = m[1].match(QUOTED)) s = m[1];
+  return s;
+}
+
+const subjectKey = (subject) => subject
+  .replace(LANDING, "")
+  .replace(/[\s,;.]+(?:r|sr|a)[=?].*$/i, "")
+  .replace(/\breland(?:ed|ing)?\b/gi, "")
+  .replace(/[^a-z0-9]+/gi, " ")
+  .trim()
+  .toLowerCase();
+
 const byDate = (commits) => [...commits].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 
 // Shas undone by a revert: those with a revert that was not itself undone.

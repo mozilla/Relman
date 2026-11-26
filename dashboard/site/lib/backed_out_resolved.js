@@ -8,12 +8,8 @@
 // How it decides:
 //
 // 1. Walk every commit on main over the last WINDOW_DAYS and collect the bugs
-//    a backout names, leaving out any with a landing still live: relanded
-//    after the backout, or another part of the bug that was never backed out.
-//    Only landings in the window are seen, so a part that landed before it and
-//    is still in does not count: the bug shows up when it should not. Reading
-//    further back costs GitHub pages per load; bin/backed-out.js reads the
-//    bug's whole history from a local checkout instead.
+//    with a backed-out patch that never landed again (commits.notRelanded).
+//    Other parts of the bug still being in do not hide it.
 // 2. Ask Bugzilla which of those are resolved as fixed.
 //
 // The commit index always covers the full window, and both steps are cached for
@@ -21,7 +17,7 @@
 // re-filters what has already been fetched.
 
 import * as bugzilla from "./bugzilla.js";
-import { backedOut, fetchCommits, landed } from "./commits.js";
+import { fetchCommits, notRelanded } from "./commits.js";
 import { SourceError, cache } from "./http.js";
 import { Unavailable } from "./postfilters.js";
 import { Eq, Query } from "./querydef.js";
@@ -43,7 +39,7 @@ const index = new Map();
 
 const iso = (ms) => new Date(ms).toISOString().replace(/\.\d{3}Z$/, "Z");
 
-// Backed-out bugs with no live landing -> when the latest backout was.
+// Bugs with a backed-out patch not relanded -> when the latest such backout was.
 // Throws if GitHub fails: a stale index is missing exactly the backouts and
 // relandings this check reads.
 async function refreshIndex() {
@@ -53,9 +49,7 @@ async function refreshIndex() {
   const since = dates.length ? Math.max(floor, Math.max(...dates) - 3_600_000) : floor;
   for (const c of await fetchCommits(BRANCH, iso(since), MAX_PAGES)) index.set(c.sha, c);
   for (const [sha, c] of index) if (Date.parse(c.date) < floor) index.delete(sha);
-  const commits = [...index.values()];
-  const live = landed(commits);
-  return new Map([...backedOut(commits)].filter(([b]) => !live.has(b)));
+  return notRelanded([...index.values()]);
 }
 
 async function backedOutOfMain(fresh) {

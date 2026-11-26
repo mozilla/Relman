@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { backedOut, classify, landed } from "../site/lib/commits.js";
+import { backedOut, classify, landed, notRelanded } from "../site/lib/commits.js";
 
 test("classify", () => {
   for (const [message, want] of [
@@ -84,4 +84,36 @@ test("a revert chain resolves by sha, not by date order", () => {
     assert.deepEqual(landed(commits), new Map([[1, t]]));
     assert.deepEqual(backedOut(commits), new Map());
   }
+});
+
+test("notRelanded finds a backed-out part when the other parts are still in", () => {
+  const land = (n, subject) => ({ sha: sha(n), date: `2026-10-01T10:00:0${n}Z`, message: subject });
+  const back = (n, of, subject) => ({ sha: sha(n), date: `2026-10-01T12:00:0${n}Z`, message: `Revert "${subject}" for failures\n\nThis reverts commit ${sha(of)}.` });
+  const p1 = "Bug 1 - (part 1) Add support. r=a,b";
+  const p2 = "Bug 1 - (part 2) Migrate. r=a,b";
+  const commits = [land(1, p1), land(2, p2), back(3, 2, p2)];
+  assert.deepEqual(notRelanded(commits), new Map([[1, "2026-10-01T12:00:03Z"]]));
+  // Relanded with new reviewers and a reland tag: nothing missing.
+  const reland = { sha: sha(4), date: "2026-10-01T14:00:00Z", message: "Bug 1 - (part 2) Migrate (reland); r=c" };
+  assert.deepEqual(notRelanded([...commits, reland]), new Map());
+  // Relanding another part does not answer it.
+  assert.deepEqual(notRelanded([...commits, { ...reland, message: p1 }]).has(1), true);
+  // The older form quotes no subject, so any later landing answers it.
+  assert.deepEqual(notRelanded([
+    c("2026-10-01T10:00:00Z", "Bug 2 - fix"),
+    c("2026-10-01T11:00:00Z", "Backed out changeset 0a1b2c (bug 2) for bustage"),
+    c("2026-10-01T12:00:00Z", "Bug 2 - fix, take two"),
+  ]), new Map());
+});
+
+test("notRelanded: a stack backed out in one commit is answered by any landing of each bug", () => {
+  const out = notRelanded([
+    c("2026-10-01T10:00:00Z", "Bug 1 - Count resumptions. r=a"),
+    c("2026-10-01T10:00:01Z", "Bug 2 - Delete tokens. r=a"),
+    c("2026-10-01T10:00:02Z", "Bug 3 - Clear tokens. r=a"),
+    c("2026-10-01T11:00:00Z", 'Revert "Bug 1, Bug 2, Bug 3 - Count resumptions. r=a" for failures'),
+    c("2026-10-01T12:00:00Z", "Bug 1 - Count resumptions. r=a"),
+    c("2026-10-01T12:00:01Z", "Bug 2 - Delete tokens. r=a"),
+  ]);
+  assert.deepEqual(out, new Map([[3, "2026-10-01T11:00:00Z"]]));
 });

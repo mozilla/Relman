@@ -445,14 +445,14 @@ function channelChecks(c, r) {
       columns: [c.statusField, BACKED_OUT_COLUMN],
       skills: [{
         name: "nightly-backout-audit",
-        summary: "the same check over the whole Nightly cycle from your Firefox checkout, per patch, so it also finds a part of a bug that was backed out and never relanded",
+        summary: "the same check over the whole Nightly cycle from your Firefox checkout, reading each bug's patches to confirm what is missing",
       }],
       notes: [
         "A bug that relanded after its backout does not show up, nor does one whose backout was itself reverted.",
-        "Checked per bug, not per patch: if only one part of a bug was backed out and another part " +
-        "is still in, the bug counts as landed and does not show up here.",
-        "Only landings in the last 14 days are seen: a part that landed before that and is still in " +
-        "does not count, so the bug can show up here when it should not. The audit skill reads the whole history.",
+        "Checked per patch: if one part of a bug was backed out and never relanded, the bug shows up " +
+        "even when its other parts are still in.",
+        "A patch counts as relanded when a later landing of the bug has the same subject, ignoring " +
+        "reviewers and “reland”. A fix relanded under a reworded subject still shows up here.",
       ],
     });
   }
