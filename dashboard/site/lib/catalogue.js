@@ -43,6 +43,9 @@ const REGRESSION_EXCLUDED_COMPONENTS = [["Testing", "mozregression"]];
 const BURNDOWN_EXCLUDED_COMPONENTS = [["Web Compatibility", "Privacy: Site Reports"]];
 // Left out of ESR Burndown, there may be products we would still uplift for if request but we won't follow them
 const ESR_BURNDOWN_EXCLUDED_PRODUCTS = ["NSS", "MailNews Core", "Thunderbird", "Calendar", "Firefox for iOS"];
+// Product :: component pairs left out of the Beta security checks.
+const SEC_PENDING_EXCLUDED_COMPONENTS = [["Enterprise Products", "Thunderbird"]];
+const SEC_MISSING_VERSION_EXCLUDED_COMPONENTS = [["Enterprise Products", "Firefox"], ["Focus", "Security: iOS"]];
 
 class Check {
   constructor(id, title, tier, query, channel = null, {
@@ -113,6 +116,7 @@ const secFixedOnNightly = (r) => [
   Eq("resolution", "FIXED"),
   Chart(r.nightly.statusField, "anywordssubstr", "verified,fixed"),
   Chart("bug_group", "substring", "sec"),
+  ...SEC_PENDING_EXCLUDED_COMPONENTS.map(([p, comp]) => notComponent(p, comp)),
 ];
 
 const olderThanNightly = (r) => [r.beta, r.release, ...r.esrs];
@@ -269,11 +273,13 @@ const fixedStillOpen = (c) => new Query([
 
 const secResolvedMissingVersion = (r) => new Query([
   Changed("resolution", r.cycleStart, "FIXED"),
+  Chart("resolution", "notequals", "DUPLICATE"),
   Chart("bug_group", "substring", "sec"),
   Chart(r.nightly.statusField, "equals", "---"),
   // One row per product: nowords splits on spaces too, so
   // "MailNews Core" would also exclude Core.
   ...["NSS", "MailNews Core", "Thunderbird", "Calendar", "Firefox for iOS"].map((p) => Chart("product", "notequals", p)),
+  ...SEC_MISSING_VERSION_EXCLUDED_COMPONENTS.map(([p, comp]) => notComponent(p, comp)),
 ]);
 
 // --- Misc tier ----------------------------------------------------------------

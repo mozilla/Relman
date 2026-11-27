@@ -48,6 +48,7 @@ test("readable text of a nested query", () => {
     "resolution = FIXED",
     "cf_status_firefox159 anywordssubstr verified,fixed",
     "bug_group substring sec",
+    "not Enterprise Products :: Thunderbird",
     "ANY OF (",
     "  cf_status_firefox158 equals ---",
     "  cf_status_firefox157 equals ---",
