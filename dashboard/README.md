@@ -24,6 +24,9 @@ On macOS and Linux `./dashboard/run.py` works too. Stop it with Ctrl+C.
 `run.py` is Python's built-in file server on 127.0.0.1, serving `site/`. Any
 static host works too: publish `site/` as it is.
 
+`run.py` also checks mozilla/Relman `main` for dashboard changes you haven't
+pulled, at most every 4 hours, and the page shows a banner if there are any.
+
 ## API keys
 
 The header has two, both optional. Click **add** beside each:

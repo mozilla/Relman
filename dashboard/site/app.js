@@ -643,11 +643,27 @@ function setupTheme() {
   });
 }
 
+// --- updates ---------------------------------------------------------------
+
+// run.py serves updates.json; any other host doesn't, so shows no banner.
+async function renderUpdateBanner() {
+  try {
+    const res = await fetch("updates.json");
+    const { behind } = res.ok ? await res.json() : {};
+    if (!behind) return;
+    document.querySelector("header").after(h("div", { class: "update-banner", role: "status" },
+      "There are dashboard changes on main you haven't pulled. Run ", h("code", {}, "git pull"), " and reload."));
+  } catch {
+    // No banner.
+  }
+}
+
 // --- start -----------------------------------------------------------------
 
 setupTheme();
 
 setupKeyDialog();
 renderAccount();
+renderUpdateBanner();
 window.addEventListener("hashchange", route);
 route();
