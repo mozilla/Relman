@@ -14,8 +14,8 @@
 // or another part never backed out) and false when nothing of it is left, and
 // the bug's own landings and backouts over its whole history, oldest first,
 // each revert with the sha it reverts.
-// The Bugzilla key comes from $BUGZILLA_API_KEY or ~/.config/bugzilla/api-key,
-// as for check.js.
+// The Bugzilla key comes from $BUGZILLA_API_KEY, ~/.config/bugzilla/api-key or
+// ~/.config/bugzilla-api-key, as for check.js.
 
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -62,7 +62,10 @@ const ownCommits = (bug) => history.filter((c) => classify(c.message)[1].include
   reverts: c.message.match(/^This reverts commit ([0-9a-f]{12})/m)?.[1] ?? null,
 }));
 const keyFile = () => {
-  try { return readFileSync(`${homedir()}/.config/bugzilla/api-key`, "utf8").trim(); } catch { return ""; }
+  for (const f of [".config/bugzilla/api-key", ".config/bugzilla-api-key"]) {
+    try { return readFileSync(`${homedir()}/${f}`, "utf8").trim(); } catch {}
+  }
+  return "";
 };
 const key = process.env.BUGZILLA_API_KEY?.trim() || keyFile();
 const fields = [...bugzilla.BASE_FIELDS, releases.nightly.statusField, "cf_last_resolved"];

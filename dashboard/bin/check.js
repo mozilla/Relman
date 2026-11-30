@@ -8,8 +8,8 @@
 //   node dashboard/bin/check.js beta.sec-open-on-main --opt days=7
 //
 // Uses $BUGZILLA_API_KEY, or else ~/.config/bugzilla/api-key (the Relman
-// convention); without either, hidden bugs are not returned
-// and checks that need a key report needs_key. Checks that read Phabricator
+// convention) or ~/.config/bugzilla-api-key; without a key, hidden bugs are
+// not returned and checks that need a key report needs_key. Checks that read Phabricator
 // use $PHABRICATOR_API_TOKEN, and report needs_phab without it. Exits 1
 // unless the check ran.
 
@@ -46,7 +46,10 @@ if (!check) {
 }
 
 const keyFile = () => {
-  try { return readFileSync(`${homedir()}/.config/bugzilla/api-key`, "utf8").trim(); } catch { return ""; }
+  for (const f of [".config/bugzilla/api-key", ".config/bugzilla-api-key"]) {
+    try { return readFileSync(`${homedir()}/${f}`, "utf8").trim(); } catch {}
+  }
+  return "";
 };
 const key = process.env.BUGZILLA_API_KEY?.trim() || keyFile();
 const phabToken = process.env.PHABRICATOR_API_TOKEN || "";
