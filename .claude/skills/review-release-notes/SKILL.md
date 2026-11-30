@@ -280,7 +280,7 @@ the bug summary rather than guessing.
    clean".
 
    This is also the check that separates an **expired** carry-forward note from a **stale** one, and
-   `style-guide.md` carries the three-cycle rule and the counting trap that go with that call.
+   `style-guide.md` carries the four-cycle rule and the counting trap that go with that call.
 6. **Check the enterprise link, on any set that is about to ship.** Not its wording — its URL. The
    version in it must be the release under review, because a link left from the previous release is
    still live and passes a plain link check:
