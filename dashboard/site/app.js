@@ -219,9 +219,9 @@ function renderDashboard(main, token) {
     cards,
   );
   for (const p of PAGES.filter((p) => p.id !== "misc")) {
-    const [num, detail] = loadHeadline(p.id, "Tier 1, distinct bugs", token);
+    const [num, detail] = p.id === "esr" ? loadEsrHeadline(token, true) : loadHeadline(p.id, "Tier 1, distinct bugs", token);
     detail.classList.add("card-detail");
-    cards.append(h("a", { class: "card", href: `#${p.id}` }, h("div", { class: "card-title" }, tabLabel(p)), num, detail));
+    cards.append(h("a", { class: p.id === "esr" ? "card wide" : "card", href: `#${p.id}` }, h("div", { class: "card-title" }, tabLabel(p)), num, detail));
   }
 }
 
@@ -246,6 +246,31 @@ function loadHeadline(page, caption, token) {
   return [num, detail];
 }
 
+// The ESR headline: one number per group instead of a total (see runner.headline).
+function loadEsrHeadline(token, compact = false) {
+  const versions = [releases.release, releases.beta, releases.nightly].map((c) => c.version);
+  const nums = [...versions.map((v) => `${v}+`), "untracked"].map((label) => {
+    const num = h("div", { class: "big pending" }, h("span", { class: "spinner big-spinner" }));
+    return { label, num, el: h("div", { class: "headline-item" }, num, h("div", { class: "muted" }, compact ? label : `${label} need attention`)) };
+  });
+  const note = h("div", { class: "muted" }, "Distinct Tier 1 bugs, grouped by ESR tracking flag.");
+  const tier1 = catalogue.pageChecks("esr", releases).filter((c) => c.tier === "1");
+  runner.headline(tier1, apiKey(), versions).then((hl) => {
+    if (token !== renderToken) return;
+    const partial = hl.incomplete.length > 0;
+    nums.forEach((n, i) => {
+      n.num.className = `big ${headlineBand(hl.breakdown[i].count, partial)}`;
+      n.num.textContent = partial ? `≥ ${hl.breakdown[i].count}` : hl.breakdown[i].count;
+    });
+    if (partial) note.append(h("ul", { class: "incomplete" }, hl.incomplete.map((i) => h("li", {}, `${i.title}: ${i.reason}`))));
+  }).catch((e) => {
+    if (token !== renderToken) return;
+    nums.forEach((n) => { n.num.textContent = "error"; n.num.className = "big error"; });
+    note.textContent = e.message;
+  });
+  return [h("div", { class: "headline-row" }, nums.map((n) => n.el)), note];
+}
+
 // Headline colour bands. Arbitrary for now: revisit once we know what a normal day looks like.
 const HEADLINE_GREEN_BELOW = 5; // under 5 is green
 const HEADLINE_RED_ABOVE = 10; // over 10 is red; 5 to 10 is orange
@@ -265,7 +290,8 @@ function fillHeadline(num, detail, hl, caption) {
   if (partial) {
     detail.append(h("ul", { class: "incomplete" },
       hl.incomplete.map((i) => h("li", {}, `${i.title}: ${i.reason}`))));
-  } else if (hl.sum_of_rows > hl.count) {
+  }
+  if (!partial && hl.sum_of_rows > hl.count) {
     detail.append(h("div", { class: "small" }, `(${hl.sum_of_rows} if the rows were summed)`));
   }
 }
@@ -276,7 +302,8 @@ async function renderPage(main, page, token) {
   main.replaceChildren();
 
   if (page !== "misc") {
-    main.append(h("section", { class: "headline" }, ...loadHeadline(page, "distinct bugs need attention across Tier 1", token)));
+    main.append(h("section", { class: "headline" }, ...(page === "esr" ? loadEsrHeadline(token)
+      : loadHeadline(page, "distinct bugs need attention across Tier 1", token))));
   } else {
     main.append(h("p", { class: "muted" }, "Not about any one version. Nothing here runs until you open it."));
   }

@@ -67,8 +67,9 @@ class Check {
     // a new search. The fields are fetched but not shown unless also in `columns`.
     // The query link gets the same condition (filteredQueryUrl).
     filters = [],
+    hidden = [], // fetched and kept in each bug's flags, but not shown as columns
   } = {}) {
-    Object.assign(this, { id, title, tier, query, channel, needsKey, shouldBeZero, needsPhabricator, aiConflict, post, notes, columns, source, skills, filters });
+    Object.assign(this, { id, title, tier, query, channel, needsKey, shouldBeZero, needsPhabricator, aiConflict, post, notes, columns, source, skills, filters, hidden });
   }
 
   get runsOnLoad() {
@@ -389,7 +390,10 @@ function channelChecks(c, r) {
   const out = [];
   const add = (slug, title, tier, query, opts = {}) => {
     out.push(new Check(`${c.key}.${slug}`, title, tier, query, c,
-      { columns: [c.statusField, c.trackingField], ...opts }));
+      { columns: [c.statusField, c.trackingField],
+        // The ESR headline splits Tier 1 bugs by every ESR's tracking flag.
+        hidden: c.isEsr && tier === "1" ? r.esrs.map((e) => e.trackingField) : [],
+        ...opts }));
   };
 
   // Tier 1

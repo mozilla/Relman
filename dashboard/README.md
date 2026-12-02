@@ -68,8 +68,9 @@ The key never passes through the host, so hosting adds no one who can see it.
 
 ## Pages
 
-- **Dashboard**: the headline number for each channel tab.
-- **Nightly / Beta / Release / ESR**: a headline (distinct bugs across Tier 1),
+- **Dashboard**: the headline number for each channel tab (the four ESR numbers for ESR).
+- **Nightly / Beta / Release / ESR**: a headline (distinct bugs across Tier 1; ESR shows four
+  numbers by tracking flag instead: release+, beta+, nightly+ and untracked),
   Tiers 1–3, a Misc tier, then crash data. Tiers 1 and 2 run on load. Tier 3
   and Misc run when you open a row or click **Run all**.
 - **Misc**: bugs filed today by users.

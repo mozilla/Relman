@@ -43,10 +43,10 @@ export const DERIVED = {
   // Filled in from Phabricator by execute() on checks with `aiConflict`.
   ai_conflict: { field: null, value: (bug) => bug.ai_conflict },
 };
-const fieldsFor = ({ columns, filters }) =>
-  [...new Set([...columns.map((c) => (c in DERIVED ? DERIVED[c].field : c)), ...filters.flatMap((f) => f.fields)])].filter(Boolean);
+const fieldsFor = ({ columns, filters, hidden }) =>
+  [...new Set([...hidden, ...columns.map((c) => (c in DERIVED ? DERIVED[c].field : c)), ...filters.flatMap((f) => f.fields)])].filter(Boolean);
 
-function shape(bug, { columns, filters }) {
+function shape(bug, { columns, filters, hidden }) {
   const who = bug.assigned_to_detail ?? {}; // Bugzilla sends it with assigned_to
   return {
     id: bug.id ?? null, // null for a row about a revision with no bug
@@ -67,6 +67,8 @@ function shape(bug, { columns, filters }) {
     filters: filters.map((f) => f.fields.some((x) => ["fixed", "verified"].includes(bug[x]))),
     // Bugzilla omits a custom flag from REST responses when it is unset.
     // The field was requested, so absent means "---", not "unknown".
+    // Hidden fields, which the headline reads but the table does not show.
+    hidden: Object.fromEntries(hidden.map((f) => [f, bug[f] ?? "---"])),
     flags: Object.fromEntries(columns.map((c) => {
       const v = DERIVED[c] ? DERIVED[c].value(bug) : bug[c];
       return [c, Array.isArray(v) ? (v.length ? v.join(", ") : "---") : (v ?? "---")];
@@ -153,21 +155,39 @@ const title = (c) => (c.channel ? `${c.channel.label} · ${c.title}` : c.title);
 
 // Distinct bugs across the given checks. The same bug can sit in several
 // queues, so summing the rows would overstate the work.
-export async function headline(checks, key) {
+//
+// `versions` (optional, most urgent first) splits the bugs by ESR tracking
+// flag: a bug tracked "161+" on any ESR goes under 161, in the first version
+// that matches. Bugs tracked for none of them are counted as "untracked".
+export async function headline(checks, key, versions = null) {
   const results = await Promise.all(checks.map((c) => run(c, key)));
   const ids = new Set();
+  const tracked = new Map(); // bug id -> tracking values across every row it appears in
   const incomplete = [];
   results.forEach((r, i) => {
     if (r.state === "ok") {
-      for (const b of r.bugs) ids.add(b.id);
+      for (const b of r.bugs) {
+        ids.add(b.id);
+        const vals = tracked.get(b.id) ?? tracked.set(b.id, []).get(b.id);
+        for (const v of Object.values(b.hidden ?? {})) vals.push(...v.split(/[ ,]+/));
+      }
       if (r.capped) incomplete.push({ title: title(checks[i]), reason: "hit Bugzilla's row cap" });
     } else {
       const reason = r.state === "needs_key" ? "needs an API key" : (r.message ?? r.state);
       incomplete.push({ title: title(checks[i]), reason });
     }
   });
+  let breakdown = null;
+  if (versions) {
+    breakdown = [...versions.map((v) => ({ label: `${v}+`, count: 0 })), { label: "untracked", count: 0 }];
+    for (const vals of tracked.values()) {
+      const i = versions.findIndex((v) => vals.includes(`${v}+`));
+      breakdown[i < 0 ? versions.length : i].count++;
+    }
+  }
   return {
     count: ids.size,
+    breakdown,
     sum_of_rows: results.reduce((s, r) => s + (r.count ?? 0), 0),
     checks: results.length,
     incomplete,

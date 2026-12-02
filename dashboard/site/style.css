@@ -87,6 +87,9 @@ button.link { background: none; border: none; color: var(--accent); padding: 0; 
 .big-inline { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .card-detail { font-size: 13px; }
 ul.incomplete { margin: 6px 0 0; padding-left: 18px; color: var(--warn); }
+.card.wide { grid-column: span 2; }
+.card .headline-row { gap: 24px; }
+.headline-row { display: flex; gap: 40px; flex-wrap: wrap; }
 
 /* channel pages */
 .headline { padding: 8px 0 0; }
