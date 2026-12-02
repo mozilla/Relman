@@ -3,6 +3,8 @@
 // Field names are derived from the channel (see versions.Channel), never typed
 // out, so the catalogue moves with the trains.
 
+import * as bugzilla from "./bugzilla.js";
+import { cache } from "./http.js";
 import { BACKED_OUT_COLUMN, BackedOutResolved, QUERY as BACKED_OUT_QUERY } from "./backed_out_resolved.js";
 import { ApprovedThisCycle, NotLandedOnBranch, ReporterNotStaff } from "./postfilters.js";
 import { Changed, Chart, Eq, In, Keywords, Query, allOf, anyOf, notComponent } from "./querydef.js";
@@ -274,8 +276,8 @@ const fixedStillOpen = (c) => new Query([
   Eq("resolution", "---"),
 ]);
 
-const secResolvedMissingVersion = (r) => new Query([
-  Changed("resolution", r.cycleStart, "FIXED"),
+const secResolvedMissingVersion = (r, since) => new Query([
+  Changed("resolution", since, "FIXED"),
   Chart("resolution", "notequals", "DUPLICATE"),
   Chart("bug_group", "substring", "sec"),
   Chart(r.nightly.statusField, "equals", "---"),
@@ -284,6 +286,42 @@ const secResolvedMissingVersion = (r) => new Query([
   ...["NSS", "MailNews Core", "Thunderbird", "Calendar", "Firefox for iOS"].map((p) => Chart("product", "notequals", p)),
   ...SEC_MISSING_VERSION_EXCLUDED_COMPONENTS.map(([p, comp]) => notComponent(p, comp)),
 ]);
+
+const SEC_RESOLVED_WINDOW_DAYS = 14;
+const SEC_RESOLVED_DEFAULT_DAYS = 3;
+const days = (d) => `${d} day${d > 1 ? "s" : ""}`;
+
+// The query above over the last 14 days, fetched once; the row's selector
+// narrows it by each bug's last resolved time without going back to Bugzilla.
+const SecResolvedMissingVersion = (r) => {
+  const query = (d) => secResolvedMissingVersion(r,
+    new Date(Date.now() - d * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z"));
+  return {
+    options: {
+      name: "days",
+      label: "Resolved in the last",
+      choices: Array.from({ length: SEC_RESOLVED_WINDOW_DAYS }, (_, i) => [i + 1, days(i + 1)]),
+      default: SEC_RESOLVED_DEFAULT_DAYS,
+    },
+    parse(opts) {
+      const raw = String(opts.days ?? SEC_RESOLVED_DEFAULT_DAYS).trim();
+      const d = /^[+-]?\d+$/.test(raw) ? Number(raw) : SEC_RESOLVED_DEFAULT_DAYS;
+      return { days: Math.min(Math.max(d, 1), SEC_RESOLVED_WINDOW_DAYS) };
+    },
+    lines(opts) {
+      return [`resolved fixed in the last ${days(this.parse(opts).days)}`, ...query(1).lines().slice(4)];
+    },
+    async fetch(fields, key, opts, fresh = false) {
+      const { days: d } = this.parse(opts);
+      const all = [...new Set([...fields, "cf_last_resolved"])];
+      const rows = await cache.getOrRun(["sec-resolved-missing-version", key, r.cycleStart, all],
+        () => bugzilla.search(query(SEC_RESOLVED_WINDOW_DAYS).restParams(), all, key), undefined, fresh);
+      const cutoff = Date.now() - d * 86_400_000;
+      const bugs = rows.filter((b) => Date.parse(b.cf_last_resolved) >= cutoff);
+      return [bugs, { lines: this.lines(opts) }];
+    },
+  };
+};
 
 // --- Misc tier ----------------------------------------------------------------
 
@@ -499,7 +537,8 @@ function channelChecks(c, r) {
   }
   if (k === "beta") {
     add("sec-resolved-missing-version", "Security bugs resolved but missing a version", "3",
-      secResolvedMissingVersion(r), { needsKey: true, columns: [r.nightly.statusField] });
+      secResolvedMissingVersion(r, r.cycleStart),
+      { needsKey: true, source: SecResolvedMissingVersion(r), columns: [r.nightly.statusField] });
     add("sec-open-on-main", "Security fixes on main, bug still open", "3", SEC_OPEN_QUERY, {
       needsKey: true,
       source: SecOpenOnMain,
