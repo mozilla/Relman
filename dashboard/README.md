@@ -39,6 +39,13 @@ The header has two, both optional. Click **add** beside each:
   branch" checks use it: Phabricator is the only place that says which branch a
   revision targets, and its API has no anonymous access, even to public
   revisions. Without a token those checks show **needs Phabricator token**.
+  "Uplift requested" also uses it for its **ai conflict** column: the revision
+  carrying the branch's uplift request, when Lando's AI resolved a merge
+  conflict in it and nobody has approved that yet (Lando won't land it until
+  someone does). **AI conflict approval: Not pending** leaves the uplifts that
+  can be processed straight away, and **Pending** the ones waiting on that
+  approval; either combines with the Show: filters. Without a
+  token the check still runs and the column reads **no token**.
 
 Each is saved in this browser's local storage and sent only to its own site,
 bugzilla.mozilla.org or phabricator.services.mozilla.com, never to anything

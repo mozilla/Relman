@@ -12,6 +12,7 @@ import { BUGZILLA_ROW_CAP } from "./config.js";
 import { SourceError, cache } from "./http.js";
 import { Unavailable } from "./postfilters.js";
 import { idsUrl } from "./querydef.js";
+import { aiConflicts } from "./uplift_revisions.js";
 
 const IDS_URL_MAX = 400; // past this many ids the bug_id link gets too long to open (BugDash's limit too)
 
@@ -39,9 +40,11 @@ export const DERIVED = {
     field: "keywords",
     value: (bug) => ((bug.keywords ?? []).includes("leave-open") ? "leave-open" : "---"),
   },
+  // Filled in from Phabricator by execute() on checks with `aiConflict`.
+  ai_conflict: { field: null, value: (bug) => bug.ai_conflict },
 };
 const fieldsFor = ({ columns, filters }) =>
-  [...new Set([...columns.map((c) => DERIVED[c]?.field ?? c), ...filters.flatMap((f) => f.fields)])];
+  [...new Set([...columns.map((c) => (c in DERIVED ? DERIVED[c].field : c)), ...filters.flatMap((f) => f.fields)])].filter(Boolean);
 
 function shape(bug, { columns, filters }) {
   const who = bug.assigned_to_detail ?? {}; // Bugzilla sends it with assigned_to
@@ -97,6 +100,7 @@ async function execute(check, key, opts, fresh, phabToken) {
   bugs = [...bugs].sort((a, b) =>
     (a.last_change_time ?? "").localeCompare(b.last_change_time ?? "") || a.id - b.id);
   const ids = [...new Set(bugs.map((b) => b.id).filter(Boolean))];
+  if (check.aiConflict) extra.ai_conflict = await markAiConflicts(bugs, check.channel.approvalFlag, key, phabToken);
   return {
     state: "ok",
     count: bugs.length,
@@ -109,12 +113,31 @@ async function execute(check, key, opts, fresh, phabToken) {
   };
 }
 
+// Sets each bug's ai_conflict to its revisions awaiting AI conflict approval,
+// or "---". Returns "ok", "no_token" or "failed". Without Phabricator the
+// uplift list still shows, with the column saying why it is empty.
+async function markAiConflicts(bugs, flag, key, phabToken) {
+  let found;
+  let state = "ok";
+  if (!phabToken) state = "no_token";
+  else {
+    try {
+      found = await aiConflicts(bugs.map((b) => b.id), flag, key, phabToken);
+    } catch {
+      state = "failed";
+    }
+  }
+  const blank = { ok: "---", no_token: "no token", failed: "unavailable" }[state];
+  for (const b of bugs) b.ai_conflict = found?.get(b.id) ?? blank;
+  return state;
+}
+
 // `fresh` skips every cached result this check depends on, not just its own.
 export async function run(check, key, opts = {}, { fresh = false, phabToken = "" } = {}) {
   opts = check.source ? check.source.parse(opts) : {};
   if (check.needsKey && !key) return { state: "needs_key", count: null };
   if (check.needsPhabricator && !phabToken) return { state: "needs_phab", count: null };
-  if (!check.needsPhabricator) phabToken = ""; // so it never splits the cache of checks that don't use it
+  if (!check.needsPhabricator && !check.aiConflict) phabToken = ""; // so it never splits the cache of checks that don't use it
   const cacheKey = ["check", key ?? "", phabToken, check.id, check.query.buglistUrl(), opts];
   try {
     return await cache.getOrRun(cacheKey, () => execute(check, key, opts, fresh, phabToken), undefined, fresh);

@@ -51,6 +51,9 @@ class Check {
   constructor(id, title, tier, query, channel = null, {
     needsKey = false, shouldBeZero = false, post = [], notes = [],
     needsPhabricator = false, // reads Phabricator, so it needs the reader's Phabricator token
+    // Adds the ai_conflict column from Phabricator when the reader has a token,
+    // and runs without one. Needs a channel with an approvalFlag.
+    aiConflict = false,
     columns = [], // extra table columns, mostly status and tracking flags
     source = null, // replaces the single Bugzilla search (see sec_open_on_main.js)
     // Claude Code skills that go deeper on this check's bugs: [{ name, summary }].
@@ -63,7 +66,7 @@ class Check {
     // The query link gets the same condition (filteredQueryUrl).
     filters = [],
   } = {}) {
-    Object.assign(this, { id, title, tier, query, channel, needsKey, shouldBeZero, needsPhabricator, post, notes, columns, source, skills, filters });
+    Object.assign(this, { id, title, tier, query, channel, needsKey, shouldBeZero, needsPhabricator, aiConflict, post, notes, columns, source, skills, filters });
   }
 
   get runsOnLoad() {
@@ -370,8 +373,9 @@ function channelChecks(c, r) {
       filters.push({ label: `Fixed in ${range}`, fields: between.map(status) });
     }
     add("uplift-requested", "Uplift requested", "1", upliftRequested(c), {
-      columns: ["sec_rating", c.statusField, c.trackingField, newer.statusField],
+      columns: ["sec_rating", c.statusField, c.trackingField, newer.statusField, "ai_conflict"],
       filters,
+      aiConflict: true,
       skills: [{
         name: "uplift-risk-review",
         summary: `a low, medium or high risk rating for each uplift patch, with a one-line reason. Run it as /uplift-risk-review ${c.key}`,

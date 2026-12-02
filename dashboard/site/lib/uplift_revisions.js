@@ -14,7 +14,7 @@
 
 import * as bugzilla from "./bugzilla.js";
 import { cache } from "./http.js";
-import { openRevisions } from "./phabricator.js";
+import { openRevisions, pendingAiConflicts } from "./phabricator.js";
 
 // Table columns this check adds; they come from Phabricator, not Bugzilla.
 export const REVISION_COLUMNS = ["revision", "revision_status", "revision_changed", "problem"];
@@ -77,4 +77,33 @@ export class UpliftRevisions {
     if (approvals.length) return `requested for ${approvals.map((f) => f.name.replace("approval-mozilla-", "")).join(", ")} instead`;
     return "no uplift request";
   }
+}
+
+// The revisions carrying a pending `flag` request (approval-mozilla-esr153?)
+// per bug: Map bug id -> revision ids. Only the attachment with the flag
+// counts, so a bug's Beta uplift and ESR uplift are told apart.
+export function requestedRevisions(attachments, flag) {
+  const out = new Map();
+  for (const [bug, atts] of attachments) {
+    const ids = atts
+      .filter((a) => !a.is_obsolete && a.flags.some((f) => f.name === flag && f.status === "?"))
+      .map((a) => Number(/^phabricator-D(\d+)-url\.txt$/.exec(a.file_name)?.[1]))
+      .filter(Boolean);
+    if (ids.length) out.set(bug, ids);
+  }
+  return out;
+}
+
+// Per bug, the revisions awaiting approval of an AI merge conflict resolution
+// in its requested revisions' stacks: Map bug id -> "D1, D2". A pending
+// revision below in the stack can belong to another bug. Bugs with none are left out.
+export async function aiConflicts(bugIds, flag, key, token) {
+  const requested = requestedRevisions(bugIds.length ? await bugzilla.attachments(bugIds, key) : new Map(), flag);
+  const pending = await pendingAiConflicts([...new Set([...requested.values()].flat())], token);
+  const out = new Map();
+  for (const [bug, ids] of requested) {
+    const mine = [...new Set(ids.flatMap((id) => pending.get(id) ?? []))].sort((a, b) => a - b);
+    if (mine.length) out.set(bug, mine.map((id) => `D${id}`).join(", "));
+  }
+  return out;
 }

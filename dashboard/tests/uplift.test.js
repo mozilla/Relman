@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 
 import { cache } from "../site/lib/http.js";
 import * as phabricator from "../site/lib/phabricator.js";
-import { UpliftRevisions } from "../site/lib/uplift_revisions.js";
+import { UpliftRevisions, aiConflicts, requestedRevisions } from "../site/lib/uplift_revisions.js";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; cache.clear(); });
@@ -71,4 +71,50 @@ test("each revision gets the problem its flags show", () => {
   assert.equal(problem(71, 7), "approved, but bug already fixed on this branch");
   assert.equal(problem(81, 8), "approved, but bug already fixed on this branch");
   assert.equal(problem(91, 9), null); // approved and waiting to land
+});
+
+test("an uplift awaits AI conflict approval through its requested revision or an open one below it in the stack", async () => {
+  const att = (rev, flag, status = "?", is_obsolete = false) =>
+    ({ file_name: `phabricator-D${rev}-url.txt`, is_obsolete, flags: [{ name: flag, status }] });
+  const esr = "approval-mozilla-esr153";
+  const bugs = {
+    1: [att(10, esr)], // pending merge conflict: shown
+    2: [att(20, "approval-mozilla-beta")], // pending, but on the Beta request, not this one
+    3: [att(30, esr)], // approved
+    4: [att(40, esr)], // lapsed: a newer diff since
+    5: [att(50, esr)], // pending, but an AI edit, not a conflict
+    6: [att(60, esr, "+")], // already approved for uplift
+    7: [att(70, esr, "?", true)], // obsolete attachment
+    8: [att(80, esr), att(81, esr)], // a stack, both requested and pending
+    9: [att(90, esr)], // clear tip; D91 below it (another bug's) is pending, D92 below that landed
+  };
+  // id -> [status, ai status, ai kind, parent ids]
+  const revs = {
+    10: ["needs-review", "pending", "merge-conflict"], 20: ["needs-review", "pending", "merge-conflict"],
+    30: ["needs-review", "approved", "merge-conflict"], 40: ["needs-review", "lapsed", "merge-conflict"],
+    50: ["needs-review", "pending", "requested-edit"], 60: ["accepted", "pending", "merge-conflict"],
+    70: ["needs-review", "pending", "merge-conflict"], 80: ["needs-review", "pending", "merge-conflict", [81]],
+    81: ["needs-review", "pending", "merge-conflict"], 90: ["needs-review", "none", null, [91]],
+    91: ["needs-review", "pending", "merge-conflict", [92]], 92: ["published", "pending", "merge-conflict", [93]],
+    93: ["needs-review", "pending", "merge-conflict"], // under a landed revision: not reached
+  };
+  const row = (id) => ({ id, phid: `P${id}`, fields: { status: { value: revs[id][0] }, aiChange: { status: revs[id][1], kind: revs[id][2] } } });
+  const asked = [];
+  globalThis.fetch = async (url, init) => {
+    if (url.includes("bugzilla")) return json({ bugs });
+    const params = JSON.parse(new URLSearchParams(init.body).get("params"));
+    const page = (data) => json({ result: { data, cursor: { after: null } } });
+    if (url.endsWith("edge.search")) {
+      return page(params.sourcePHIDs.flatMap((p) => (revs[p.slice(1)][3] ?? [])
+        .map((parent) => ({ sourcePHID: p, edgeType: "revision.parent", destinationPHID: `P${parent}` }))));
+    }
+    const ids = params.constraints.ids ?? params.constraints.phids.map((p) => Number(p.slice(1)));
+    asked.push(...ids);
+    return page(ids.map(row));
+  };
+  const found = await aiConflicts([1, 2, 3, 4, 5, 6, 7, 8, 9], esr, "key", "token");
+  assert.deepEqual([...found], [[1, "D10"], [8, "D80, D81"], [9, "D91"]]);
+  assert.ok(!asked.includes(20) && !asked.includes(60) && !asked.includes(70), "other requests aren't looked up");
+  assert.ok(!asked.includes(93), "the walk stops at a landed revision");
+  assert.deepEqual([...requestedRevisions(new Map([[99, []]]), esr)], []);
 });

@@ -327,6 +327,7 @@ class Row {
     this.result = null;
     this.loading = false;
     this.view = -1; // which of check.filters is applied; -1 shows all
+    this.aiView = "any"; // "any", "clear" or "pending" AI conflict approval (checks with aiConflict)
     this.pill = h("span", { class: "pill idle" }, "–");
     this.panel = h("div", { class: "panel", hidden: true });
     const options = check.source?.options;
@@ -347,6 +348,8 @@ class Row {
         check.shouldBeZero ? h("span", { class: "tag" }, "should read zero") : null,
         check.needsKey ? h("span", { class: "tag" }, "needs an API key") : null,
         check.needsPhabricator ? h("span", { class: "tag" }, "needs a Phabricator token") : null,
+        // Optional: the check runs without it, only the AI conflict column and filter don't.
+        check.aiConflict && !phabToken() ? h("span", { class: "tag", title: "The check runs without one; only the AI conflict column and filter need it" }, "AI conflict needs a Phabricator token") : null,
         check.skills.length ? h("span", { class: "tag skill", title: "Has a deeper check in Claude Code; open the row" }, "Claude skill") : null),
       h("span", { class: "row-right" }, options ? this.optionSelect(options) : null, this.pill, this.refreshButton()));
     this.el = h("div", { class: "row" }, this.header, this.panel);
@@ -464,23 +467,43 @@ class Row {
     }
     for (const n of c.notes || []) parts.push(h("p", { class: "note" }, n));
 
-    const views = this.result?.state === "ok" && this.result.bugs.length
-      ? c.filters.map((_, i) => this.result.bugs.filter((b) => b.filters[i])) : [];
-    const shown = views[this.view]; // undefined while showing all
-    const bugs = shown ?? this.result?.bugs;
-    if (views.length) {
-      const choice = (view, text) => h("button", {
-        type: "button", class: "secondary small", "aria-pressed": String(this.view === view),
-        onclick: () => { this.view = view; this.renderPanel(); },
-      }, text);
-      parts.push(h("p", { class: "view-filter", role: "group", "aria-label": "Show" }, "Show: ",
-        choice(-1, `All (${this.result.bugs.length})`),
-        c.filters.flatMap((f, i) => [" ", choice(i, `${f.label} (${views[i].length})`)])));
+    const ok = this.result?.state === "ok" && this.result.bugs.length > 0;
+    const ai = c.aiConflict && ok ? this.result.ai_conflict : null; // "ok", "no_token", "failed"
+    // The Show view and the AI choice combine; each one's counts follow the other.
+    const aiView = ai === "ok" ? this.aiView : "any";
+    const inView = (b, v) => v < 0 || b.filters[v];
+    const inAi = (b, a) => a === "any" || (a === "pending") === (b.flags.ai_conflict !== "---");
+    const all = this.result?.bugs;
+    // Only with a loaded result: a refresh clears it but keeps the chosen view.
+    const narrowed = ok && (this.view >= 0 || aiView !== "any");
+    const bugs = narrowed ? all.filter((b) => inView(b, this.view) && inAi(b, aiView)) : all;
+    if (ok && (c.filters.length || ai)) {
+      const choice = (pressed, onclick, text) =>
+        h("button", { type: "button", class: "secondary small", "aria-pressed": String(pressed), onclick }, text);
+      const nView = (v) => all.filter((b) => inView(b, v) && inAi(b, aiView)).length;
+      const view = (v, label) => choice(this.view === v, () => { this.view = v; this.renderPanel(); }, `${label} (${nView(v)})`);
+      const nAi = (a) => all.filter((b) => inView(b, this.view) && inAi(b, a)).length;
+      const aiChoice = (a, label) => choice(aiView === a, () => { this.aiView = a; this.renderPanel(); },
+        ai === "ok" && a !== "any" ? `${label} (${nAi(a)})` : label);
+      const aiGroup = ai && h("span", {
+        role: "group", "aria-label": "AI conflict approval",
+        title: ai === "ok" ? "Pending: Lando won't land these until someone approves the AI merge conflict resolution on the revision"
+          : ai === "no_token" ? "Needs your Phabricator token" : "Phabricator could not be read",
+      }, "AI conflict approval: ", ai === "ok"
+        ? [aiChoice("any", "Any"), " ", aiChoice("clear", "Not pending"), " ", aiChoice("pending", "Pending")]
+        : h("span", { class: "muted" }, ai === "no_token" ? "needs a Phabricator token " : "unavailable"),
+      ai === "no_token" ? h("button", { class: "link", onclick: () => openKeyDialog("phabricator") }, "Add a token") : null);
+      if (c.filters.length) {
+        parts.push(h("p", { class: "view-filter", role: "group", "aria-label": "Show" }, "Show: ", view(-1, "All"),
+          ...c.filters.flatMap((f, i) => [" ", view(i, f.label)])));
+      }
+      if (aiGroup) parts.push(h("p", { class: "view-filter" }, aiGroup));
     }
-    const queryUrl = shown ? c.filteredQueryUrl(c.filters[this.view]) : c.queryUrl;
+    // Bugzilla can't express the AI choice, so the query link goes while one is made.
+    const queryUrl = aiView !== "any" ? null : this.view >= 0 ? c.filteredQueryUrl(c.filters[this.view]) : c.queryUrl;
     const links = queryUrl ? [extLink(queryUrl, "Open query in Bugzilla")] : [];
-    const count = shown ? shown.length : this.result?.count;
-    const ids = shown ? runner.idsLink(shown) : this.result?.ids_url;
+    const count = narrowed ? bugs.length : this.result?.count;
+    const ids = narrowed ? runner.idsLink(bugs) : this.result?.ids_url;
     if (ids) {
       if (links.length) links.push(" · ");
       links.push(extLink(ids, `Open buglist for ${count} bugs`), " · ", ...openTabsButton(bugs));
@@ -533,7 +556,9 @@ function queryHelp(getLines) {
 
 // A revision becomes a Phabricator link, and an ISO time an age like "Last changed".
 function flagCell(value) {
-  if (/^D\d+$/.test(value)) return h("td", {}, extLink(phabricator.revisionUrl(value.slice(1)), value));
+  if (/^D\d+(, D\d+)*$/.test(value)) {
+    return h("td", {}, value.split(", ").flatMap((d, i) => [i ? ", " : "", extLink(phabricator.revisionUrl(d.slice(1)), d)]));
+  }
   if (/^\d{4}-\d\d-\d\dT[\d:]+Z$/.test(value)) return h("td", { title: value }, age(value));
   return h("td", { class: value === "---" ? "muted" : "" }, value);
 }
