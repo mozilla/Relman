@@ -43,10 +43,10 @@ export const DERIVED = {
   // Filled in from Phabricator by execute() on checks with `aiConflict`.
   ai_conflict: { field: null, value: (bug) => bug.ai_conflict },
 };
-const fieldsFor = ({ columns, filters }) =>
-  [...new Set([...columns.map((c) => (c in DERIVED ? DERIVED[c].field : c)), ...filters.flatMap((f) => f.fields)])].filter(Boolean);
+const fieldsFor = ({ columns, filters, tracking }) =>
+  [...new Set([...columns.map((c) => (c in DERIVED ? DERIVED[c].field : c)), ...filters.flatMap((f) => f.fields), ...tracking.flatMap((f) => f.fields)])].filter(Boolean);
 
-function shape(bug, { columns, filters }) {
+function shape(bug, { columns, filters, tracking }) {
   const who = bug.assigned_to_detail ?? {}; // Bugzilla sends it with assigned_to
   return {
     id: bug.id ?? null, // null for a row about a revision with no bug
@@ -65,6 +65,8 @@ function shape(bug, { columns, filters }) {
     security: (bug.groups ?? []).some((g) => g.includes("security")),
     // One entry per check filter: whether this bug is in it.
     filters: filters.map((f) => f.fields.some((x) => ["fixed", "verified"].includes(bug[x]))),
+    // Likewise for the tracking filters.
+    tracking: tracking.map((t) => t.fields.some((x) => (bug[x] ?? "---") === t.value)),
     // Bugzilla omits a custom flag from REST responses when it is unset.
     // The field was requested, so absent means "---", not "unknown".
     flags: Object.fromEntries(columns.map((c) => {

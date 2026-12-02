@@ -67,8 +67,11 @@ class Check {
     // a new search. The fields are fetched but not shown unless also in `columns`.
     // The query link gets the same condition (filteredQueryUrl).
     filters = [],
+    // Like `filters`, on tracking: each { label, fields, value } keeps the bugs with
+    // `value` ("162+", "---") in any of `fields`. Combines with `filters`.
+    tracking = [],
   } = {}) {
-    Object.assign(this, { id, title, tier, query, channel, needsKey, shouldBeZero, needsPhabricator, aiConflict, post, notes, columns, source, skills, filters });
+    Object.assign(this, { id, title, tier, query, channel, needsKey, shouldBeZero, needsPhabricator, aiConflict, post, notes, columns, source, skills, filters, tracking });
   }
 
   get runsOnLoad() {
@@ -410,9 +413,14 @@ function channelChecks(c, r) {
       const range = between.length > 1 ? `${between[0]}–${between.at(-1)}` : between[0];
       filters.push({ label: `Fixed in ${range}`, fields: between.map(status) });
     }
+    const tracked = [r.release, r.beta, r.nightly];
     add("uplift-requested", "Uplift requested", "1", upliftRequested(c), {
       columns: ["sec_rating", c.statusField, c.trackingField, newer.statusField, "ai_conflict"],
       filters,
+      tracking: !c.isEsr ? [] : [
+        ...tracked.map((t) => ({ label: `${t.version}+`, fields: [c.trackingField], value: `${t.version}+` })),
+        { label: "Untracked", fields: [c.trackingField], value: "---" },
+      ],
       aiConflict: true,
       skills: [{
         name: "uplift-risk-review",

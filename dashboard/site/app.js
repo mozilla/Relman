@@ -327,6 +327,7 @@ class Row {
     this.result = null;
     this.loading = false;
     this.view = -1; // which of check.filters is applied; -1 shows all
+    this.track = -1; // which of check.tracking is applied; -1 shows all
     this.aiView = "any"; // "any", "clear" or "pending" AI conflict approval (checks with aiConflict)
     this.pill = h("span", { class: "pill idle" }, "–");
     this.panel = h("div", { class: "panel", hidden: true });
@@ -471,13 +472,13 @@ class Row {
     const ai = c.aiConflict && ok ? this.result.ai_conflict : null; // "ok", "no_token", "failed"
     // The Show view and the AI choice combine; each one's counts follow the other.
     const aiView = ai === "ok" ? this.aiView : "any";
-    const inView = (b, v) => v < 0 || b.filters[v];
+    const inView = (b, v) => (v < 0 || b.filters[v]) && (this.track < 0 || b.tracking[this.track]);
     const inAi = (b, a) => a === "any" || (a === "pending") === (b.flags.ai_conflict !== "---");
     const all = this.result?.bugs;
     // Only with a loaded result: a refresh clears it but keeps the chosen view.
-    const narrowed = ok && (this.view >= 0 || aiView !== "any");
+    const narrowed = ok && (this.view >= 0 || this.track >= 0 || aiView !== "any");
     const bugs = narrowed ? all.filter((b) => inView(b, this.view) && inAi(b, aiView)) : all;
-    if (ok && (c.filters.length || ai)) {
+    if (ok && (c.filters.length || c.tracking.length || ai)) {
       const choice = (pressed, onclick, text) =>
         h("button", { type: "button", class: "secondary small", "aria-pressed": String(pressed), onclick }, text);
       const nView = (v) => all.filter((b) => inView(b, v) && inAi(b, aiView)).length;
@@ -497,10 +498,16 @@ class Row {
         parts.push(h("p", { class: "view-filter", role: "group", "aria-label": "Show" }, "Show: ", view(-1, "All"),
           ...c.filters.flatMap((f, i) => [" ", view(i, f.label)])));
       }
+      if (c.tracking.length) {
+        const nTrack = (t) => all.filter((b) => (this.view < 0 || b.filters[this.view]) && (t < 0 || b.tracking[t]) && inAi(b, aiView)).length;
+        const track = (t, label) => choice(this.track === t, () => { this.track = t; this.renderPanel(); }, `${label} (${nTrack(t)})`);
+        parts.push(h("p", { class: "view-filter", role: "group", "aria-label": "Tracking" }, "Tracking: ", track(-1, "All"),
+          ...c.tracking.flatMap((t, i) => [" ", track(i, t.label)])));
+      }
       if (aiGroup) parts.push(h("p", { class: "view-filter" }, aiGroup));
     }
     // Bugzilla can't express the AI choice, so the query link goes while one is made.
-    const queryUrl = aiView !== "any" ? null : this.view >= 0 ? c.filteredQueryUrl(c.filters[this.view]) : c.queryUrl;
+    const queryUrl = aiView !== "any" || this.track >= 0 ? null : this.view >= 0 ? c.filteredQueryUrl(c.filters[this.view]) : c.queryUrl;
     const links = queryUrl ? [extLink(queryUrl, "Open query in Bugzilla")] : [];
     const count = narrowed ? bugs.length : this.result?.count;
     const ids = narrowed ? runner.idsLink(bugs) : this.result?.ids_url;
