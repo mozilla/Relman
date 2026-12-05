@@ -8,7 +8,13 @@ Per bug:
   bug          severity, keywords, status flags, regressed_by, regressions (open or not),
                depends_on (and whether each is missing from the branch)
   uplift       the attachments flagged approval-mozilla-<channel>?, each with its Phabricator
-               revision and the main revision it was made from; the latest uplift form, parsed
+               revision, the main revision it was made from and its ai_change (an AI merge conflict
+               resolution and whether it is approved); with --diffs DIR, the revision's raw diff
+               (and for an AI resolution the diffs before and after it) written there, and any
+               download that failed in read_errors;
+               ai_pending_in_stack, the revisions awaiting AI conflict approval in its own revisions
+               or below them in the stack. Phabricator is read with $PHABRICATOR_API_TOKEN or the
+               ~/.arcrc token. The latest uplift form, parsed
   landings     the bug's commits on main that the branch doesn't have as ancestors, its uplifts
                on the branch, and its uplifts on any newer channel's branch
   pending      the main commits not on the branch yet, oldest first, with per-file line counts
@@ -21,6 +27,7 @@ Usage:
   uplift-facts.py beta                  # every bug in the dashboard's beta.uplift-requested
   uplift-facts.py esr115 2079560        # just these bugs
   uplift-facts.py release --no-fetch
+  uplift-facts.py esr153 --diffs ~/tmp/uplift-esr153
 """
 
 import argparse
@@ -31,13 +38,15 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
-# trainlib only reads $BUGZILLA_API_KEY; fall back to the key file dashboard/bin/check.js uses, so
+# trainlib only reads $BUGZILLA_API_KEY; fall back to the key files dashboard/bin/check.js uses, so
 # hidden bugs the dashboard lists can be read here too.
-_KEY_FILE = Path.home() / ".config" / "bugzilla" / "api-key"
-if not os.environ.get("BUGZILLA_API_KEY") and _KEY_FILE.is_file():
-    os.environ["BUGZILLA_API_KEY"] = _KEY_FILE.read_text().strip()
+for _key_file in (Path.home() / ".config/bugzilla/api-key", Path.home() / ".config/bugzilla-api-key"):
+    if not os.environ.get("BUGZILLA_API_KEY") and _key_file.is_file():
+        os.environ["BUGZILLA_API_KEY"] = _key_file.read_text().strip()
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "relnotes"))
@@ -95,6 +104,60 @@ def latest_form(comments: list[dict], channel: str) -> dict | None:
     return {"comment": forms[-1]["count"], "count": len(forms), **parse_form(forms[-1]["text"].strip())}
 
 
+def phab_token() -> str | None:
+    """$PHABRICATOR_API_TOKEN, else the token moz-phab keeps in ~/.arcrc."""
+    if os.environ.get("PHABRICATOR_API_TOKEN"):
+        return os.environ["PHABRICATOR_API_TOKEN"]
+    try:
+        hosts = json.loads((Path.home() / ".arcrc").read_text())["hosts"]
+    except (OSError, ValueError, KeyError):
+        return None
+    return next((v.get("token") for k, v in hosts.items() if "phabricator.services.mozilla.com" in k), None)
+
+
+def conduit(method: str, params: dict, token: str):
+    data = urllib.parse.urlencode({"params": json.dumps({**params, "__conduit__": {"token": token}}),
+                                   "output": "json"}).encode()
+    with urllib.request.urlopen(f"https://phabricator.services.mozilla.com/api/{method}", data, timeout=120) as r:
+        body = json.load(r)
+    if body.get("error_code"):
+        raise RuntimeError(f"Phabricator {method}: {body.get('error_info')}")
+    return body["result"]
+
+
+def read_revisions(entries: list[dict], token: str, diffs: Path | None) -> None:
+    """Adds ai_change to each entry, and with diffs, writes each revision's latest diff there, plus for
+    an AI merge-conflict resolution the diff it started from and the one it wrote. Private revisions
+    read fine with the user's token, where the moz MCP says "not found"."""
+    ids = sorted({int(e["revision"][1:]) for e in entries})
+    rows = {}
+    for i in range(0, len(ids), 100):  # Conduit's page size limit
+        rows |= {f"D{r['id']}": r["fields"] for r in conduit(
+            "differential.revision.search", {"constraints": {"ids": ids[i:i + 100]}, "limit": 100}, token)["data"]}
+    for e in entries:
+        f = rows.get(e["revision"])
+        if f is None:
+            e["ai_change"] = "not visible to this token"
+            continue
+        ai = f.get("aiChange")
+        e["ai_change"] = ai
+        e["diff_id"] = int(f["diffID"])  # a string here, while aiChange's ids are numbers
+        if diffs:
+            wanted = {"diff_file": e["diff_id"]}
+            if ai and ai.get("kind") == "merge-conflict":
+                wanted |= {"base_diff_file": ai.get("baseDiffID"), "ai_diff_file": ai.get("changeDiffID")}
+            for field, diff_id in wanted.items():
+                if not diff_id:
+                    continue
+                path = diffs / f"{e['revision']}-{diff_id}.diff"
+                try:
+                    if not path.exists():
+                        path.write_text(conduit("differential.getrawdiff", {"diffID": diff_id}, token))
+                    e[field] = str(path)
+                except (OSError, RuntimeError) as err:
+                    e.setdefault("read_errors", []).append(f"{field}: {err}")
+
+
 def channels() -> list[tuple[str, str]]:
     """(key, version) for beta, release and each ESR, from the dashboard."""
     js = ('const v=await import("./dashboard/site/lib/versions.js"); const r=await v.load(); '
@@ -104,13 +167,13 @@ def channels() -> list[tuple[str, str]]:
     return [tuple(c) for c in json.loads(out)]
 
 
-def dashboard_bugs(channel: str) -> list[str]:
+def dashboard_check(channel: str, token: str | None) -> dict:
+    """The dashboard's <channel>.uplift-requested. With a Phabricator token each bug's flags.ai_conflict
+    lists the revisions awaiting AI conflict approval in its own revisions or below them in the stack."""
+    env = {**os.environ, "PHABRICATOR_API_TOKEN": token} if token else None
     r = subprocess.run(["node", "dashboard/bin/check.js", f"{channel}.uplift-requested", "--json"],
-                       cwd=ROOT, capture_output=True, text=True)
-    out = json.loads(r.stdout)
-    if out.get("state") != "ok":
-        sys.exit(f"error: {channel}.uplift-requested: {out.get('message') or out.get('state')}")
-    return [str(b["id"]) for b in out["bugs"]]
+                       cwd=ROOT, capture_output=True, text=True, env=env)
+    return json.loads(r.stdout)
 
 
 class Tree:
@@ -292,6 +355,7 @@ def main():
     ap.add_argument("bugs", nargs="*", help="default: the dashboard's <channel>.uplift-requested")
     ap.add_argument("--repo", help="Firefox checkout (default: the relnotes scripts' one)")
     ap.add_argument("--no-fetch", action="store_true")
+    ap.add_argument("--diffs", type=Path, help="write each uplift revision's raw diff to this directory")
     args = ap.parse_args()
 
     keys = [k for k, _ in channels()]
@@ -305,14 +369,36 @@ def main():
         trainlib.fetch_origin(tree.repo, "Landings and churn may be out of date.", remote=tree.remote)
     uplifted = tree.uplifted_bugs(args.channel)
 
+    token = phab_token()
+    check = dashboard_check(args.channel, token)
+    if not args.bugs and check.get("state") != "ok":
+        sys.exit(f"error: {args.channel}.uplift-requested: {check.get('message') or check.get('state')}")
+    stack = ({str(b["id"]): b["flags"].get("ai_conflict") for b in check["bugs"]}
+             if check.get("state") == "ok" and check.get("ai_conflict") == "ok" else None)
+
     out = {"channel": args.channel, "repo": str(tree.repo),
            "branch_head": tree.git("log", "-1", "--format=%h %cs", tree.ref(args.channel)).strip(),
            "bugs": [], "errors": []}
-    for bug in args.bugs or dashboard_bugs(args.channel):
+    for bug in args.bugs or [str(b["id"]) for b in check["bugs"]]:
         try:
             out["bugs"].append(facts(bug, args.channel, args.channel, newer, tree, uplifted))
         except (RuntimeError, KeyError, IndexError) as e:
             out["errors"].append({"bug": bug, "error": f"{type(e).__name__}: {e}"})
+            continue
+        pending = stack.get(bug, "not in the dashboard check") if stack is not None else "not read"
+        out["bugs"][-1]["uplift"]["ai_pending_in_stack"] = None if pending == "---" else pending
+    entries = [e for b in out["bugs"] for e in b["uplift"]["attachments"] if e.get("revision")]
+    if entries and not token:
+        out["ai_change"] = "not read: no $PHABRICATOR_API_TOKEN or ~/.arcrc token"
+    elif entries:
+        if args.diffs:
+            # Security bugs' private patches land here: keep them to the user.
+            args.diffs.mkdir(parents=True, exist_ok=True)
+            args.diffs.chmod(0o700)
+        try:
+            read_revisions(entries, token, args.diffs)
+        except (OSError, RuntimeError, ValueError) as e:
+            out["ai_change"] = f"not read: {e}"
     json.dump(out, sys.stdout, indent=1)
     print()
 

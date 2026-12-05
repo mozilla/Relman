@@ -35,14 +35,23 @@ The query lives in the dashboard (`dashboard/site/lib/catalogue.js`, check id
 skill. One script gets the bugs from it and collects everything mechanical:
 
 ```sh
-python3 scripts/uplift/uplift-facts.py <channel>
+python3 scripts/uplift/uplift-facts.py <channel> --diffs ~/tmp/uplift-<channel>/diffs
 ```
 
 It fetches the Firefox checkout first (the one the release-note scripts use;
 if none is set up it says how), reads the branch `origin/<channel>`, never the
 working tree, and prints JSON. A failed check stops it with the dashboard's
 message. Name bugs after the channel to do just those
-(`uplift-facts.py esr115 2079560`), and pass `--no-fetch` on a second run.
+(`uplift-facts.py esr115 2079560 --diffs ~/tmp/uplift-esr115/diffs`), and pass
+`--no-fetch` on a second run; keep `--diffs` on every run, or no diffs are
+written (ones already there are reused).
+It reads Phabricator with the user's own token (`$PHABRICATOR_API_TOKEN`, else
+the one moz-phab keeps in `~/.arcrc`), which sees the private revisions of
+security bugs. Top-level `ai_change` set means it wasn't read: without a
+token, ask the user to set one up; after an error, run the same command again
+with `--no-fetch`. Do that too when any attachment has `read_errors` (a diff
+that failed to download). Rate only once Phabricator was read. Delete `~/tmp/uplift-<channel>` when the
+report is done.
 
 - **`bugs` empty and no `errors`:** report "No pending uplift requests on
   <channel>." and stop.
@@ -57,21 +66,42 @@ Each bug's record, and what to do with it:
 
 - **`attachments`**: the attachments flagged `approval-mozilla-<channel>?`,
   each with its Phabricator `revision` and the main revision it was made from
-  (`original`). Read each revision's diff with the moz MCP
-  `get_phabricator_revision`. **Don't download the raw diff**
-  (`D<id>?download=true`): Phabricator answers with a login page.
+  (`original`). Read each revision's diff from its `diff_file` (the latest
+  diff, as Lando would land it). Not the moz MCP: it says "not found" for
+  private revisions. Not `D<id>?download=true` either: Phabricator answers
+  that with a login page.
   - `original` null: the flag is on the main revision itself, or the patch was
     written for the branch. Which one shows in `landings.main` (step 2).
   - Several attachments: a stack. Review it as a whole and note which part is
     the substantive one.
   - None: the risk is **Could not tell** ("no flagged attachment"). Don't
     guess which patch is meant.
-  - Revision not readable (security bugs' revisions are private, and the MCP
-    says "not found"): use the landed commits instead. If the same patch
-    already landed on a newer channel (`landings.newer`), diff it against
-    its `pending` main commit (`git -C $REPO show <sha>`). If the two match,
-    rebasing wasn't needed, and the main commit stands in for the uplift.
-    Say in the notes that the uplift revision itself wasn't read.
+  - `ai_change` with `kind: merge-conflict`: Lando's AI resolved a conflict
+    in this revision, so it differs from main by that resolution even when
+    the merge with main conflicts or seems not to compile. `base_diff_file`
+    is the diff it started from (often with conflict markers): `diff` it
+    against `ai_diff_file` to see exactly what the AI wrote. When
+    `ai_change.changeDiffID` isn't `diff_id`, someone uploaded a newer diff
+    after the AI: judge `diff_file`, which is what lands. `status` `pending`:
+    nobody has approved the resolution yet, and Lando won't land it until
+    someone does. `approved` or `lapsed` (a newer diff since): no approval
+    needed. Either way, steps 3 and 4 judge the resolution, never the main
+    commit: a missing dependency or a conflict in `apply` may be what it
+    resolved. Check that it does what main does on the branch's code shape.
+    `kind` null (`status: none`): no AI change.
+  - `ai_change` "not visible to this token": the token read Phabricator but
+    can't see this revision. Use the landed commits instead: the `pending`
+    main commits stand in for it, and `apply` says whether they apply to this
+    branch. Don't infer this branch's rebase from a newer channel's: a Beta
+    landing can be the main commit itself. Say in the notes that the uplift
+    revision itself wasn't read.
+- **`ai_pending_in_stack`**: this bug's flagged revisions and any open
+  revision below them in the stack, of any bug, whose AI conflict resolution
+  awaits approval: Lando lands a stack together, so each one blocks this
+  uplift. Null: none. "not read" (the dashboard check got no token or failed)
+  or "not in the dashboard check" (the bug isn't in the dashboard's queue):
+  nothing below its revisions was looked up, so only their own `ai_change`
+  counts.
 - **`form`**: the latest `firefox-<channel> Uplift Approval Request`, parsed:
   the developer's risk rating and reason, test coverage, whether it's verified
   in Nightly, string changes, user impact if declined. `count` > 1 means there
@@ -107,10 +137,10 @@ Release). Missing with no reason given → flag it.
 `git merge-tree`, standing in for the uplift patch.
 
 - **`clean: true`, and the uplift is the same as main:** it applies.
-- **`clean: false`:** `conflict_files` lists where. The uplift revision may
-  already be rebased: its `Base Revision` (from the MCP) is on the branch if
-  `git -C $REPO branch -r --contains <base>` lists `origin/<channel>`. Then
-  check the context lines of the revision's hunks against the branch file
+- **`clean: false`:** `conflict_files` lists where. With an AI merge-conflict
+  `ai_change` whose `changeDiffID` is the `diff_id`, the AI rebased it: say
+  so. Otherwise the uplift revision may already be rebased by hand: check the
+  context lines of its hunks in `diff_file` against the branch file
   (`git -C $REPO grep -n '<a context line>' origin/<channel> -- <path>`). If
   they match, it was rebased and applies; say whether only the context differs
   from main or the changes do too.
@@ -293,7 +323,10 @@ One table, a row per bug, highest risk first:
 **Why** is one very brief line: the criteria that decided the risk, the ones
 that raised it first. **Value** is a few words from the value criteria. Add a line under the table
 for anything an approver must know that didn't fit: a patch that doesn't apply,
-one reworked for the branch, a part left out of the stack, a dependency or
+one reworked for the branch, an AI conflict resolution (and whether it
+still awaits approval: `ai_pending_in_stack`, or each revision's
+`ai_change.status` when that field is a string), a part left out of
+the stack, a dependency or
 follow-up that isn't on the branch, a developer comment
 that limits what the fix achieves, a disagreement
 with the developer's rating. When a bug is gated, give the pref and its value
