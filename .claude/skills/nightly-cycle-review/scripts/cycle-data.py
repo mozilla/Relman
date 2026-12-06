@@ -13,7 +13,7 @@ Usage:
   cycle-data.py --version 159 --range FIREFOX_NIGHTLY_158_END..origin/main   # cycle in progress
 
 Security-restricted bugs need a Bugzilla API key, read from BUGZILLA_API_KEY or else from
-~/.config/bugzilla/api-key. Without one they are listed as restricted.
+~/.config/bugzilla/api-key or ~/.config/bugzilla-api-key. Without one they are listed as restricted.
 """
 
 import argparse

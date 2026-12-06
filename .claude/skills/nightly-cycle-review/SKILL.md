@@ -31,7 +31,7 @@ This output drives decisions about what to watch and who to ping, so a confident
 
 Before the long runs, check what the scripts need, and tell the person what's missing and how to fix it. The review still works without these, but loses parts of the data.
 
-- **Bugzilla API key** (needed for security bugs and the user-report section). Check that `~/.config/bugzilla/api-key` exists and has mode 600, or that `BUGZILLA_API_KEY` is set. **Never read, print or copy the key.** Test it without displaying it, e.g. a short Python snippet that reads the file and calls `https://bugzilla.mozilla.org/rest/whoami` with the `X-BUGZILLA-API-KEY` header, printing only success or failure. If it's missing or rejected, give these steps:
+- **Bugzilla API key** (needed for security bugs and the user-report section). Check that `~/.config/bugzilla/api-key` (or `~/.config/bugzilla-api-key`) exists and has mode 600, or that `BUGZILLA_API_KEY` is set. **Never read, print or copy the key.** Test it without displaying it: `python3 -c "import sys; sys.path.insert(0, '.claude/skills/nightly-cycle-review/scripts'); import setup_check; print(setup_check.bugzilla_status()[1] or 'key works')"` (it calls `https://bugzilla.mozilla.org/rest/whoami`; the first value `bugzilla_status()` returns is the key itself, so print only the second). If it's missing or rejected, give these steps:
   1. Create a key at https://bugzilla.mozilla.org/userprefs.cgi?tab=apikey.
   2. In **their own terminal**, not through a `!` command in Claude Code, which can't read input and would put the output in the session:
      ```
@@ -66,7 +66,7 @@ It takes about 2 minutes for a cycle of about 4,000 commits. It writes to `<syst
 - `summary.md`: aggregates and ranked tables. **Read all of it.**
 - `cycle.json`: every bug (component, type, severity, status, keywords, `status_n`/`tracking_n` for version N, landings, backouts, lines by kind, top source areas, last landing date, and the full regression list with each regression's status, severity and `status_n`), plus every commit. For questions the tables don't answer, write a small Python script to `/tmp` and query this file.
 
-Options: `--top` sets rows per capped table (default 25), and `--late-days` sets the late-landing window (default 3 days; cycles are currently two weeks). Security-restricted bugs need a Bugzilla API key, read from `BUGZILLA_API_KEY` or else from `~/.config/bugzilla/api-key`. Without one they appear as "(restricted)". Never print, log or copy the key.
+Options: `--top` sets rows per capped table (default 25), and `--late-days` sets the late-landing window (default 3 days; cycles are currently two weeks). Security-restricted bugs need a Bugzilla API key, read from `BUGZILLA_API_KEY` or else from `~/.config/bugzilla/api-key` or `~/.config/bugzilla-api-key`. Without one they appear as "(restricted)". Never print, log or copy the key.
 
 **Confidential bugs in an authenticated run.** `cycle.json` and `summary.md` then contain security bug summaries and components, so keep them in the output directory, never in the repo, and don't share them. In `review.md`:
 - Count security bugs by component or area only, e.g. "12 security fixes in JS JIT". Don't give their bug numbers, summaries or mechanisms.
@@ -195,6 +195,6 @@ Link bugs as `Bug NNNNNN`. No emoji. Never post anything to Bugzilla or elsewher
 
 ## Maintenance
 
-- The Gecko checkout and Bugzilla access follow the Relman conventions: `trainlib.resolve_repo` for the checkout, `~/.config/bugzilla/api-key` or `BUGZILLA_API_KEY` for the key. `scripts/setup_check.py` holds the shared checks.
+- The Gecko checkout and Bugzilla access follow the Relman conventions: `trainlib.resolve_repo` for the checkout, `BUGZILLA_API_KEY`, `~/.config/bugzilla/api-key` or `~/.config/bugzilla-api-key` for the key (`trainlib.bugzilla_api_key`). `scripts/setup_check.py` holds the shared checks.
 - Lessons from real cycles are written into the steps above, each with the cycle that taught it (159 so far). When a new cycle shows a heuristic flagging noise or missing something, add the example in the same place.
 - The data sources depend on external APIs (Bugzilla, Crash Stats, crash-pings, Treeherder, Perfherder, Experimenter, GitHub). If one changes, its collector fails on its own and the report says "not collected"; the rest still runs.

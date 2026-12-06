@@ -8,6 +8,9 @@ import urllib.request as url_request
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts" / "relnotes"))
+import trainlib  # noqa: E402
+
 # Generates a list of new contributors to Desktop Firefox for a given version.
 
 PRODUCTS = [
@@ -72,6 +75,7 @@ def bmo_request(
 
 def main() -> None:
     # parse command line arguments
+    key = trainlib.bugzilla_api_key()
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "version",
@@ -81,8 +85,10 @@ def main() -> None:
     parser.add_argument(
         "--api-key",
         "--apikey",
-        required=True,
-        help="Bugzilla API-Key",
+        default=key,
+        required=key is None,
+        help="Bugzilla API-Key (default: $BUGZILLA_API_KEY, ~/.config/bugzilla/api-key or "
+        "~/.config/bugzilla-api-key)",
     )
     args = parser.parse_args()
     if args.version < 0:

@@ -79,8 +79,8 @@ in this skill or its message files:
 node dashboard/bin/check.js <check id> --json
 ```
 
-It reads the Bugzilla API key itself, from `$BUGZILLA_API_KEY` or else
-`~/.config/bugzilla/api-key`. **Never read, print or copy the key.**
+It reads the Bugzilla API key itself, from `$BUGZILLA_API_KEY`,
+`~/.config/bugzilla/api-key` or `~/.config/bugzilla-api-key`. **Never read, print or copy the key.**
 **Restricted bugs (security and other hidden bugs) are only returned with a
 key.** Each entry in `bugs` has `id`,
 `summary`, `product`, `component`, `assignee` (email), `assignee_name`,
@@ -97,8 +97,8 @@ key.** Each entry in `bugs` has `id`,
 
 - Any other `state` than `ok`: stop and report the `message`.
 - `key_used` is false: say once, before the first bug, that restricted bugs
-  aren't included without a key (`~/.config/bugzilla/api-key` or
-  `$BUGZILLA_API_KEY`).
+  aren't included without a key (`~/.config/bugzilla/api-key`,
+  `~/.config/bugzilla-api-key` or `$BUGZILLA_API_KEY`).
 - No bugs: report "None." and stop.
 
 Bugs assigned to `nobody@mozilla.org` aren't messaged, unless the check's

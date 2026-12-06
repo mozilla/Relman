@@ -227,7 +227,7 @@ def fetch_bugs(
         "type", "whiteboard", "blocks", "depends_on", "priority", "severity",
         *version_fields,
     ])
-    out = trainlib.bugzilla_bugs(bug_ids, fields, label="bugs")
+    out = trainlib.bugzilla_bugs(bug_ids, fields, label="bugs", public_only=True)
     return out, [b for b in bug_ids if b not in out]
 
 
@@ -448,9 +448,10 @@ def drop_reason(bug: dict, subjects: list[str]) -> str | None:
 def census_ids(version: int) -> list[str]:
     """Every bug Bugzilla says landed in `version`, by id.
 
-    Ids only, which is why this needs no paging: one version is a couple of thousand bugs and comes
-    back in seconds, while asking for full records in the same query is slow enough to look like it
-    does. Full records for the few that matter come from fetch_bugs() afterwards.
+    Ids (and groups, to drop restricted bugs the way an anonymous search would), which is why this
+    needs no paging: one version is a couple of thousand bugs and comes back in seconds, while
+    asking for full records in the same query is slow enough to look like it does. Full records for
+    the few that matter come from fetch_bugs() afterwards.
 
     Security-restricted bugs are as invisible here as they are to fetch_bugs, so a census is not a
     check on that blind spot.
@@ -459,12 +460,12 @@ def census_ids(version: int) -> list[str]:
         "f1": f"cf_status_firefox{version}",
         "o1": "anyexact",
         "v1": ",".join(LANDED_IN_VERSION),
-        "include_fields": "id",
+        "include_fields": "id,groups",
         "order": "bug_id",
         "limit": 0,
     })
     payload = trainlib.fetch_json(f"{trainlib.BUGZILLA_REST}/bug?{qs}")
-    return [str(b["id"]) for b in payload.get("bugs", [])]
+    return [str(b["id"]) for b in payload.get("bugs", []) if not b.get("groups")]
 
 
 def landings_anywhere(repo: Path, bug_ids: list[str]) -> dict[str, list[tuple[str, str]]]:

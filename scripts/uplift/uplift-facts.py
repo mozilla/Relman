@@ -42,12 +42,6 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-# trainlib only reads $BUGZILLA_API_KEY; fall back to the key files dashboard/bin/check.js uses, so
-# hidden bugs the dashboard lists can be read here too.
-for _key_file in (Path.home() / ".config/bugzilla/api-key", Path.home() / ".config/bugzilla-api-key"):
-    if not os.environ.get("BUGZILLA_API_KEY") and _key_file.is_file():
-        os.environ["BUGZILLA_API_KEY"] = _key_file.read_text().strip()
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "relnotes"))
 import trainlib  # noqa: E402

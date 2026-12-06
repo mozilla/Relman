@@ -47,7 +47,7 @@ if (!check) {
 
 const keyFile = () => {
   for (const f of [".config/bugzilla/api-key", ".config/bugzilla-api-key"]) {
-    try { return readFileSync(`${homedir()}/${f}`, "utf8").trim(); } catch {}
+    try { const k = readFileSync(`${homedir()}/${f}`, "utf8").trim(); if (k) return k; } catch {}
   }
   return "";
 };
@@ -69,7 +69,7 @@ if (json) {
 } else {
   console.log(`${out.title}${out.channel ? ` (${out.channel})` : ""}: ${out.state}${out.count != null ? `, ${out.count} bugs` : ""}`);
   if (out.message) console.log(out.message);
-  if (!key) console.log("No $BUGZILLA_API_KEY or ~/.config/bugzilla/api-key: bugs hidden from anonymous users are not included.");
+  if (!key) console.log("No $BUGZILLA_API_KEY, ~/.config/bugzilla/api-key or ~/.config/bugzilla-api-key: bugs hidden from anonymous users are not included.");
   for (const b of out.bugs ?? []) {
     const flags = Object.entries(b.flags).map(([k, v]) => `${k}=${v}`).join(" ");
     console.log(`${b.id}${b.security ? " [security]" : ""}\t${b.status} ${b.resolution}\t${b.summary}\t${flags}`);

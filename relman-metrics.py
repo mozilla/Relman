@@ -4,6 +4,11 @@ import json
 import requests
 import urllib.request as url_request
 import pyperclip
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "scripts" / "relnotes"))
+import trainlib  # noqa: E402
 
 # get the data from the bugzilla api
 def fetch_bugzilla_data(api_url, api_key: str | None = None):
@@ -27,12 +32,15 @@ def fetch_bugzilla_data(api_url, api_key: str | None = None):
 
 if __name__ == "__main__":
     # parse command line arguments, in case of an issue this was copied from the contributor script
+    key = trainlib.bugzilla_api_key()
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--api-key",
         "--apikey",
-        required=True,
-        help="Bugzilla API-Key",
+        default=key,
+        required=key is None,
+        help="Bugzilla API-Key (default: $BUGZILLA_API_KEY, ~/.config/bugzilla/api-key or "
+        "~/.config/bugzilla-api-key)",
     )
 
     args = parser.parse_args()

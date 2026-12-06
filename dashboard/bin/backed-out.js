@@ -63,7 +63,7 @@ const ownCommits = (bug) => history.filter((c) => classify(c.message)[1].include
 }));
 const keyFile = () => {
   for (const f of [".config/bugzilla/api-key", ".config/bugzilla-api-key"]) {
-    try { return readFileSync(`${homedir()}/${f}`, "utf8").trim(); } catch {}
+    try { const k = readFileSync(`${homedir()}/${f}`, "utf8").trim(); if (k) return k; } catch {}
   }
   return "";
 };

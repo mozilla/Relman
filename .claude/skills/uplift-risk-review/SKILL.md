@@ -185,8 +185,7 @@ The record has `severity`, `keywords`, `status_flags`, `regressed_by`, and
 `regressions` with each one's status. For the discussion, read the comments:
 
 ```sh
-BUGZILLA_API_KEY="${BUGZILLA_API_KEY:-$(cat ~/.config/bugzilla/api-key 2>/dev/null)}" \
-  python3 scripts/relnotes/bug-detail.py <N> --comment all
+python3 scripts/relnotes/bug-detail.py <N> --comment all
 ```
 
 Use this, not the moz MCP `get_bugzilla_bug`, for comments: the MCP redacts

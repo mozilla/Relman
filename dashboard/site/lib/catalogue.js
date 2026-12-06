@@ -434,7 +434,7 @@ function channelChecks(c, r) {
         columns: ["sec_rating", ...secCols],
         skills: [{
           name: "beta-sec-affected-audit",
-          summary: "for each bug, whether Beta, Release and each ESR are affected, unaffected or already fixed, worked out from the code. Paste it the “Open buglist for N bugs” link above, unless you have a Bugzilla API key in ~/.config/bugzilla/api-key or $BUGZILLA_API_KEY",
+          summary: "for each bug, whether Beta, Release and each ESR are affected, unaffected or already fixed, worked out from the code. Paste it the “Open buglist for N bugs” link above, unless you have a Bugzilla API key in ~/.config/bugzilla/api-key, ~/.config/bugzilla-api-key or $BUGZILLA_API_KEY",
         }],
       });
   }
@@ -465,7 +465,7 @@ function channelChecks(c, r) {
         columns: [r.nightly.statusField, c.statusField, ...r.esrs.map((e) => e.statusField)],
         skills: [{
           name: "slack-nudge",
-          summary: "a Slack message to each assignee asking for a Beta uplift request, sent only once you approve it. Needs a Bugzilla API key in ~/.config/bugzilla/api-key or $BUGZILLA_API_KEY. Run it as /slack-nudge beta.sec-high-pending-uplift",
+          summary: "a Slack message to each assignee asking for a Beta uplift request, sent only once you approve it. Needs a Bugzilla API key in ~/.config/bugzilla/api-key, ~/.config/bugzilla-api-key or $BUGZILLA_API_KEY. Run it as /slack-nudge beta.sec-high-pending-uplift",
         }],
       });
   }

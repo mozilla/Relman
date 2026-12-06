@@ -147,7 +147,7 @@ def main() -> None:
 
     parents = trainlib.bugzilla_bugs(
         sorted(parent_ids), "id,summary,keywords,status,resolution,depends_on,blocks,whiteboard",
-        label="related bugs")
+        label="related bugs", public_only=True)
     all_metas = {i: b for i, b in parents.items() if trainlib.is_meta(b)}
     # A meta with hundreds of dependencies is a standing tracking bug ("[meta] WebRTC
     # bugs"), not a feature. Clustering on it would sweep unrelated work together and
@@ -308,7 +308,7 @@ def main() -> None:
                 dep_ids.add(str(d))
     dep_ids -= set(by_id) | set(parents)
     deps = trainlib.bugzilla_bugs(sorted(dep_ids), "id,status,resolution,summary",
-                                  label="related bugs")
+                                  label="related bugs", public_only=True)
     known = {**parents, **deps}
     for c in final:
         if not c["meta_bug"]:

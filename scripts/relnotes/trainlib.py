@@ -45,6 +45,9 @@ BUGZILLA_REST = "https://bugzilla.mozilla.org/rest"
 NUCLEUS_NOTES = "https://nucleus.mozilla.org/rna/notes/?format=json"
 NUCLEUS_RELEASES = "https://nucleus.mozilla.org/rna/releases/?format=json"
 USER_AGENT = "Relman-relnotes/1.0"
+# Read in order after $BUGZILLA_API_KEY, as dashboard/bin/check.js does.
+BUGZILLA_KEY_FILES = (Path.home() / ".config/bugzilla/api-key",
+                      Path.home() / ".config/bugzilla-api-key")
 
 # Per-user, outside the repo: this is used by several people on the team and a scan
 # should not dirty a shared working tree.
@@ -72,6 +75,23 @@ CACHE_DIR = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "re
 # json-firefoxreleases is ~12 MB; don't refetch it on every invocation.
 BUILDS_CACHE = CACHE_DIR / "firefoxreleases.json"
 BUILDS_CACHE_TTL = 3 * 3600
+
+
+def bugzilla_key_file() -> Path | None:
+    for f in BUGZILLA_KEY_FILES:
+        try:
+            if f.read_text().strip():
+                return f
+        except (OSError, UnicodeDecodeError):
+            pass
+    return None
+
+
+def bugzilla_api_key() -> str | None:
+    if key := os.environ.get("BUGZILLA_API_KEY", "").strip():
+        return key
+    f = bugzilla_key_file()
+    return f.read_text().strip() if f else None
 
 
 def preview(text: str, limit: int = 1200) -> str:
@@ -105,8 +125,8 @@ def fetch_text(url: str, errors: str = "strict") -> str:
     last, attempts = None, 3
     for attempt in range(1, attempts + 1):
         headers = {"User-Agent": USER_AGENT}
-        if url.startswith("https://bugzilla.mozilla.org/") and os.environ.get("BUGZILLA_API_KEY"):
-            headers["X-Bugzilla-API-Key"] = os.environ["BUGZILLA_API_KEY"]
+        if url.startswith("https://bugzilla.mozilla.org/") and (key := bugzilla_api_key()):
+            headers["X-Bugzilla-API-Key"] = key
         req = url_request.Request(url, headers=headers)
         try:
             with url_request.urlopen(req, timeout=120) as r:
@@ -160,19 +180,25 @@ def cached_json(url: str, path: Path, ttl: int, stale_ok: bool = False):
     return data
 
 
-def bugzilla_bugs(ids, fields: str, label: str | None = None, **params) -> dict[str, dict]:
+def bugzilla_bugs(ids, fields: str, label: str | None = None, public_only: bool = False,
+                  **params) -> dict[str, dict]:
     """Bugs by id, keyed by string id, fetched 120 at a time. Raises RuntimeError on a failed batch.
 
-    Security-restricted bugs are simply absent from the result. `label` prints progress per batch;
-    `params` are extra query terms, e.g. a search that narrows the ids.
+    Security-restricted bugs are absent from the result without a Bugzilla key; `public_only` drops
+    them with one too, so a release-note scan sees the same bugs whether or not a key is set up.
+    `label` prints progress per batch; `params` are extra query terms, e.g. a search that narrows
+    the ids.
     """
+    if public_only:
+        fields += ",groups"
     ids = [str(i) for i in ids]
     out: dict[str, dict] = {}
     for i in range(0, len(ids), 120):
         qs = url_parse.urlencode({"id": ",".join(ids[i:i + 120]), "include_fields": fields,
                                   **params})
         for bug in fetch_json(f"{BUGZILLA_REST}/bug?{qs}").get("bugs", []):
-            out[str(bug["id"])] = bug
+            if not (public_only and bug.get("groups")):
+                out[str(bug["id"])] = bug
         if label:
             print(f"# fetched {min(i + 120, len(ids))}/{len(ids)} {label}", file=sys.stderr)
     return out

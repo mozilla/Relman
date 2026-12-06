@@ -41,21 +41,16 @@ def default_outdir(version):
 
 
 def api_key():
-    if os.environ.get("BUGZILLA_API_KEY"):
-        return os.environ["BUGZILLA_API_KEY"].strip() or None
-    path = API_KEY_FILE.expanduser()
-    if path.is_file():
-        return path.read_text().strip() or None
-    return None
+    return trainlib.bugzilla_api_key()
 
 
 def bugzilla_status():
     """Return (key, problem): problem is None when the key works, else a one-line explanation."""
     key = api_key()
     if not key:
-        return None, f"no Bugzilla API key (BUGZILLA_API_KEY or {API_KEY_FILE})"
-    path = API_KEY_FILE.expanduser()
-    if not os.environ.get("BUGZILLA_API_KEY") and path.stat().st_mode & 0o077:
+        return None, f"no Bugzilla API key (BUGZILLA_API_KEY, {API_KEY_FILE} or ~/.config/bugzilla-api-key)"
+    path = trainlib.bugzilla_key_file()
+    if not os.environ.get("BUGZILLA_API_KEY", "").strip() and path.stat().st_mode & 0o077:
         print(f"# warning: {path} is readable by other users; run: chmod 600 {path}",
               file=sys.stderr)
     req = urllib.request.Request("https://bugzilla.mozilla.org/rest/whoami",

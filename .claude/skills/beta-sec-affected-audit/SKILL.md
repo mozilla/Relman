@@ -28,8 +28,9 @@ because these bugs are hidden from anonymous users. In order:
 2. **Otherwise:** run
    `node dashboard/bin/check.js beta.sec-pending-affected --json` and use the
    `id` of each entry in `bugs`. It reads the key itself, from
-   `$BUGZILLA_API_KEY` or else `~/.config/bugzilla/api-key`; never read,
-   print or copy the key. A `state` of `needs_key` means neither is set up:
+   `$BUGZILLA_API_KEY`, `~/.config/bugzilla/api-key` or
+   `~/.config/bugzilla-api-key`; never read, print or copy the key. A
+   `state` of `needs_key` means none is set up:
    stop and ask for the link:
 
    > I can't see this check's bugs without a Bugzilla API
