@@ -661,7 +661,7 @@ function crashBlock(d) {
   if (d.state !== "ok") return [head, h("p", { class: "warn-text" }, `Unavailable: ${d.message}`)];
   const cols = d.products.map((p) => {
     if (p.state !== "ok") return h("div", { class: "crash-product" }, h("h5", {}, p.product), h("p", { class: "warn-text" }, `Unavailable: ${p.message}`));
-    if (!p.versions.length) return h("div", { class: "crash-product" }, h("h5", {}, p.product), h("p", { class: "muted" }, `No crash reports yet for the ${d.shipping} series in this window.`));
+    if (!p.versions.length) return h("div", { class: "crash-product" }, h("h5", {}, p.product), h("p", { class: "muted" }, `No crash reports yet for the ${d.series} series in this window.`));
     return h("div", { class: "crash-product" },
       h("h5", {}, p.product, " ", h("span", { class: "big-inline" }, p.total.toLocaleString()), h("span", { class: "muted small" }, " crashes")),
       h("p", { class: "muted small" }, `Builds: ${p.versions.join(", ")} · `, extLink(p.search_url, "Open in crash-stats")),

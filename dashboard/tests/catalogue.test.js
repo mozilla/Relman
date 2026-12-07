@@ -116,14 +116,14 @@ test("gap detectors", () => {
 });
 
 test("crash series", () => {
-  for (const [shipping, kind, yes, no] of [
-    ["159.0a1", "nightly", ["159.0a1"], ["158.0a1"]],
-    ["158.0b4", "beta", ["158.0b1", "158.0b4"], ["157.0b9", "158.0"]],
-    ["157.0", "release", ["157.0", "157.0.1"], ["156.0.1", "157.0b9", "157.0esr"]],
-    ["115.42.0esr", "esr", ["115.42.0esr", "115.42.1esr"], ["115.41.0esr", "115.42.0", "140.17.0esr"]],
+  for (const [c, yes, no] of [
+    [{ kind: "nightly", version: 159 }, ["159.0a1"], ["158.0a1"]],
+    [{ kind: "beta", version: 158 }, ["158.0b1", "158.0b4"], ["157.0b9", "158.0"]],
+    [{ kind: "release", version: 157 }, ["157.0", "157.0.1"], ["156.0.1", "157.0b9", "157.0esr"]],
+    [{ kind: "esr", version: 115, shipping: "115.42.0esr" }, ["115.42.0esr", "115.42.1esr"], ["115.41.0esr", "115.42.0", "140.17.0esr"]],
   ]) {
-    for (const v of yes) assert.ok(inSeries(shipping, v, kind), `${v} in ${shipping}`);
-    for (const v of no) assert.ok(!inSeries(shipping, v, kind), `${v} not in ${shipping}`);
+    for (const v of yes) assert.ok(inSeries(c, v), `${v} in ${c.kind} ${c.version}`);
+    for (const v of no) assert.ok(!inSeries(c, v), `${v} not in ${c.kind} ${c.version}`);
   }
 });
 
