@@ -106,6 +106,17 @@ test("notRelanded finds a backed-out part when the other parts are still in", ()
   ]), new Map());
 });
 
+test("notRelanded: a reland that bumps to a different commit hash still counts", () => {
+  const bump = (h) => `Bug 5 - Update application-services version bump to ${h}. r=a`;
+  const h1 = "6595879fa44226716e9edfd688c2bebed061ed12", h2 = "a88456db59206a095d6caf9b5189a1ea9b343815";
+  const commits = [
+    { sha: sha(1), date: "2026-10-01T12:00:00Z", message: bump(h1) },
+    { sha: sha(2), date: "2026-10-01T13:00:00Z", message: `Revert "${bump(h1)}" as requested.` },
+  ];
+  assert.equal(notRelanded(commits).has(5), true);
+  assert.equal(notRelanded([...commits, { sha: sha(3), date: "2026-10-01T14:00:00Z", message: bump(h2) }]).has(5), false);
+});
+
 test("notRelanded: a stack backed out in one commit is answered by any landing of each bug", () => {
   const out = notRelanded([
     c("2026-10-01T10:00:00Z", "Bug 1 - Count resumptions. r=a"),

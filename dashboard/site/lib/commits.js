@@ -77,7 +77,8 @@ export function backedOut(commits) {
 // latest such backout (a Map of bug -> ISO date). Unlike landed(), this is per
 // patch: another part of the bug still being in does not hide it. A patch has
 // landed again when a later landing of the bug has the same subject, ignoring
-// reviewers, approvals, "reland", case and punctuation, so a reland under a
+// reviewers, approvals, "reland", commit hashes (a version bump relanded at a
+// newer revision), case and punctuation, so a reland under a
 // reworded subject still counts as missing. A backout that quotes no subject
 // (the older "Backed out changeset" form), or names several bugs (a stack
 // backed out in one commit, which quotes only one patch's subject), is
@@ -116,6 +117,7 @@ const subjectKey = (subject) => subject
   .replace(LANDING, "")
   .replace(/[\s,;.]+(?:r|sr|a)[=?].*$/i, "")
   .replace(/\breland(?:ed|ing)?\b/gi, "")
+  .replace(/\b[0-9a-f]{12,40}\b/gi, "")
   .replace(/[^a-z0-9]+/gi, " ")
   .trim()
   .toLowerCase();
