@@ -338,7 +338,10 @@ function renderSection(section, token) {
     rows.push(row);
     body.append(row.el);
   }
-  const runAll = section.autorun ? null : h("button", { class: "secondary small", onclick: () => rows.forEach((r) => r.run()) }, "Run all");
+  // Tiers that run on load get a refresh instead: their rows have all run.
+  const runAll = section.autorun
+    ? h("button", { class: "secondary small", onclick: () => rows.forEach((r) => r.reload()) }, "Refresh all")
+    : h("button", { class: "secondary small", onclick: () => rows.forEach((r) => r.run()) }, "Run all");
   const el = h("section", { class: "tier" },
     h("div", { class: "tier-heading" },
       h("h3", {}, section.name, h("span", { class: "muted" }, ` — ${section.subtitle}`)),
@@ -393,12 +396,16 @@ class Row {
       title: "Refresh: run this check again now", "aria-label": `Refresh ${this.check.title}`,
       onclick: (ev) => {
         ev.stopPropagation(); // refreshing should not also open or close the row
-        this.result = null;
-        this.loading = false; // a newer request supersedes any in flight
-        this.run({ fresh: true });
+        this.reload();
       },
     });
     return this.refresh;
+  }
+
+  reload() {
+    this.result = null;
+    this.loading = false; // a newer request supersedes any in flight
+    this.run({ fresh: true });
   }
 
   setPill(text, cls, title) {
