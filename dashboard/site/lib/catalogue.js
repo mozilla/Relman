@@ -288,26 +288,27 @@ const secResolvedMissingVersion = (r, since) => new Query([
   ...SEC_MISSING_VERSION_EXCLUDED_COMPONENTS.map(([p, comp]) => notComponent(p, comp)),
 ]);
 
-const SEC_RESOLVED_WINDOW_DAYS = 14;
-const SEC_RESOLVED_DEFAULT_DAYS = 3;
+const RESOLVED_WINDOW_DAYS = 14;
+const RESOLVED_DEFAULT_DAYS = 3;
 const days = (d) => `${d} day${d > 1 ? "s" : ""}`;
 
-// The query above over the last 14 days, fetched once; the row's selector
-// narrows it by each bug's last resolved time without going back to Bugzilla.
-const SecResolvedMissingVersion = (r) => {
-  const query = (d) => secResolvedMissingVersion(r,
-    new Date(Date.now() - d * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z"));
+// A query over the last 14 days, fetched once; the row's selector narrows it
+// by each bug's last resolved time without going back to Bugzilla. `build`
+// takes the window start and must lead with its Changed("resolution", since,
+// "FIXED") term, which lines() leaves out in favour of one summary line.
+const resolvedWindow = (id, r, build) => {
+  const query = (d) => build(new Date(Date.now() - d * 86_400_000).toISOString().replace(/\.\d{3}Z$/, "Z"));
   return {
     options: {
       name: "days",
       label: "Resolved in the last",
-      choices: Array.from({ length: SEC_RESOLVED_WINDOW_DAYS }, (_, i) => [i + 1, days(i + 1)]),
-      default: SEC_RESOLVED_DEFAULT_DAYS,
+      choices: Array.from({ length: RESOLVED_WINDOW_DAYS }, (_, i) => [i + 1, days(i + 1)]),
+      default: RESOLVED_DEFAULT_DAYS,
     },
     parse(opts) {
-      const raw = String(opts.days ?? SEC_RESOLVED_DEFAULT_DAYS).trim();
-      const d = /^[+-]?\d+$/.test(raw) ? Number(raw) : SEC_RESOLVED_DEFAULT_DAYS;
-      return { days: Math.min(Math.max(d, 1), SEC_RESOLVED_WINDOW_DAYS) };
+      const raw = String(opts.days ?? RESOLVED_DEFAULT_DAYS).trim();
+      const d = /^[+-]?\d+$/.test(raw) ? Number(raw) : RESOLVED_DEFAULT_DAYS;
+      return { days: Math.min(Math.max(d, 1), RESOLVED_WINDOW_DAYS) };
     },
     lines(opts) {
       return [`resolved fixed in the last ${days(this.parse(opts).days)}`, ...query(1).lines().slice(4)];
@@ -315,8 +316,8 @@ const SecResolvedMissingVersion = (r) => {
     async fetch(fields, key, opts, fresh = false) {
       const { days: d } = this.parse(opts);
       const all = [...new Set([...fields, "cf_last_resolved"])];
-      const rows = await cache.getOrRun(["sec-resolved-missing-version", key, r.cycleStart, all],
-        () => bugzilla.search(query(SEC_RESOLVED_WINDOW_DAYS).restParams(), all, key), undefined, fresh);
+      const rows = await cache.getOrRun([id, key, r.cycleStart, all],
+        () => bugzilla.search(query(RESOLVED_WINDOW_DAYS).restParams(), all, key), undefined, fresh);
       const cutoff = Date.now() - d * 86_400_000;
       const bugs = rows.filter((b) => Date.parse(b.cf_last_resolved) >= cutoff);
       return [bugs, { lines: this.lines(opts) }];
@@ -324,9 +325,13 @@ const SecResolvedMissingVersion = (r) => {
   };
 };
 
+const SecResolvedMissingVersion = (r) =>
+  resolvedWindow("sec-resolved-missing-version", r, (since) => secResolvedMissingVersion(r, since));
+
 // --- Misc tier ----------------------------------------------------------------
 
-const highImpactForBeta = (r) => new Query([
+const highImpactForBeta = (r, since) => new Query([
+  Changed("resolution", since, "FIXED"),
   Eq("resolution", "FIXED"),
   In("product", HIGH_IMPACT_PRODUCTS),
   In("classification", ["Client Software", "Components"]),
@@ -336,10 +341,10 @@ const highImpactForBeta = (r) => new Query([
   Chart("keywords", "nowords", "intermittent-failure"),
 ]);
 
-const highImpactMissingNightly = (r) => new Query([
+const highImpactMissingNightly = (r, since) => new Query([
+  Changed("resolution", since, "FIXED"),
   In("product", HIGH_IMPACT_PRODUCTS),
   In("classification", ["Client Software", "Components"]),
-  Changed("resolution", r.cycleStart, "FIXED"),
   Chart("keywords", "anywords", HIGH_IMPACT_KEYWORDS),
   Chart(r.nightly.statusField, "equals", "---"),
   Chart("keywords", "nowords", "intermittent-failure"),
@@ -561,11 +566,14 @@ function channelChecks(c, r) {
   // Misc tier
   if (k === "beta") {
     add("high-impact-for-beta", "High-impact fixes for potential Beta uplift", "misc",
-      highImpactForBeta(r), { columns: [r.nightly.statusField, c.statusField] });
+      highImpactForBeta(r, r.cycleStart),
+      { source: resolvedWindow("high-impact-for-beta", r, (since) => highImpactForBeta(r, since)),
+        columns: [r.nightly.statusField, c.statusField] });
   }
   if (k === "nightly") {
     add("high-impact-missing-nightly", "Recently resolved high impact fixes missing nightly version", "misc",
-      highImpactMissingNightly(r));
+      highImpactMissingNightly(r, r.cycleStart),
+      { source: resolvedWindow("high-impact-missing-nightly", r, (since) => highImpactMissingNightly(r, since)) });
     add("relnote-nightly-plus", "Release Notes Nightly+", "misc", relnoteNightlyPlus(), {
       columns: ["cf_tracking_firefox_relnote", c.statusField],
       skills: [{
