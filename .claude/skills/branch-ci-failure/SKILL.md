@@ -96,7 +96,9 @@ by the window when:
 - `classification` is intermittent or infra (Treeherder's names come from
   `https://treeherder.mozilla.org/api/failureclassification/`).
 - A `known_bugs` entry is an open "Intermittent …" bug that matches the
-  failure line.
+  failure line. An entry with `id: null` is tracked only in Treeherder, with
+  no Bugzilla bug yet, and a test the window adds can already have one:
+  count it only beside another signal in this list.
 - `same_push_runs` mixes passes and failures, or the push's state is `mixed`.
 - `last_green` is null: the job hasn't passed recently, so this failure
   predates the window.
