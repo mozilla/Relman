@@ -144,9 +144,44 @@ Release). Missing with no reason given → flag it.
   (`git -C $REPO grep -n '<a context line>' origin/<channel> -- <path>`). If
   they match, it was rebased and applies; say whether only the context differs
   from main or the changes do too.
-- **Applying is not compiling.** If the patch calls functions or uses
-  identifiers it doesn't add, confirm they exist on the branch with
-  `git -C $REPO grep -n '<identifier>' origin/<channel> -- <path>`.
+- **Applying is not compiling.** For each function, member, constant or
+  helper the patch uses but doesn't add, tests included, find where main
+  defines it, then check the branch has it:
+
+  ```sh
+  git -C $REPO grep -n -E '<definition>' origin/main -- <scope>
+  git -C $REPO grep -n -E '<definition>' origin/<channel> -- <scope as the branch lays it out>
+  ```
+
+  Grep for the definition, not the bare name, which also matches calls and
+  comments. `<definition>` by kind:
+  - JS function or test helper:
+    `function <name>\b|(const|let|var) <name>\b|^<name> =`.
+  - JS module member (`BrowserTestUtils.<m>`), in the module's file:
+    `^\s*(static )?(async )?(get |set )?<m>\(|^\s*<m>:\s*(async )?function\b`.
+  - C++: `\b<name>\(` in the class's header (the declaration, or an inline
+    definition, inside `class <Class>`) and `<Class>::<name>\(` in its
+    `.cpp`. Rust: `fn <name>\b`. Kotlin: `fun <name>\b|(val|var) <name>\b`.
+    Java: `[A-Za-z0-9_>] <name>\(`.
+
+  `<scope>` is what the changed file can see, not its own path: the
+  definition is often in a file the patch doesn't touch.
+  - C++: the headers it includes and their `.cpp` files. Rust: its crate. A
+    JS module: what it imports. Kotlin or Java: its Gradle module (the
+    nearest directory with a `build.gradle`).
+  - A test: the `head.js` in its directory (sibling tests don't share
+    globals), every file its manifest's `head` and `support-files` entries
+    name (`!/` paths are from the repo root, `../` from the manifest), and
+    the modules it imports.
+
+  Nothing on main means the pattern or the scope is wrong: widen it, never
+  read it as nothing to check. The branch's scope comes from the uplift's
+  own paths: files move.
+
+  On main but not on the branch is a missing dependency. The bug that added
+  it is the first line of
+  `git log --reverse --format='%h %s' -G'<definition>' origin/<channel>..origin/main -- <file>`;
+  treat it as one in step 4.
 
 
 ### 4. What changed around it: `churn_before`, `churn_after`, `depends_on`
@@ -266,9 +301,8 @@ Where the answers come from:
   (step 1). Strings are `.ftl`, `.properties` or `.dtd` changes. A pref flip
   is a `value:` change in `StaticPrefList.yaml`, `all.js` or `firefox.js`:
   turning something on is not low risk.
-- **Pref:** a pref or Nimbus check around the changed code in the diff. Confirm
-  the pref exists on the branch:
-  `python3 scripts/relnotes/pref-delta.py --lookup <pref> --rev origin/<channel> --no-fetch --format json`.
+- **Pref:** a pref or Nimbus check around the changed code in the diff.
+  Confirm it exists on the branch with step 5's `pref-delta.py --lookup`.
 - **Bake time, regression history:** step 2 (landings, backouts, time on a
   newer channel), step 4 (follow-ups) and step 5 (`regressions`).
 - **Severity, regression status, reach:** step 5.
