@@ -25,6 +25,12 @@ const HIGH_IMPACT_PRODUCTS = [
   "Firefox for Android", "Geckoview", "NSPR", "NSS", "Toolkit", "WebExtensions",
 ];
 const HIGH_IMPACT_KEYWORDS = "crash regression leak topcrash assertion dataloss";
+// Bugzilla has no plain "webcompat" keyword, only webcompat:site-report,
+// webcompat:platform-bug and the like, so these match by substring.
+const highImpactKeywords = () => anyOf(
+  Chart("keywords", "anywords", HIGH_IMPACT_KEYWORDS),
+  Chart("keywords", "anywordssubstr", "webcompat:"),
+);
 const USER_BUG_PRODUCTS = [
   "Core", "DevTools", "External Software Affecting Firefox", "Fenix", "Firefox",
   "Firefox Build System", "Firefox for Android", "Firefox for Echo Show",
@@ -335,7 +341,7 @@ const highImpactForBeta = (r, since) => new Query([
   Eq("resolution", "FIXED"),
   In("product", HIGH_IMPACT_PRODUCTS),
   In("classification", ["Client Software", "Components"]),
-  Chart("keywords", "anywords", HIGH_IMPACT_KEYWORDS),
+  highImpactKeywords(),
   Chart(r.nightly.statusField, "anywordssubstr", "verified,fixed"),
   Chart(r.beta.statusField, "equals", "---"),
   Chart("keywords", "nowords", "intermittent-failure"),
@@ -345,7 +351,7 @@ const highImpactMissingNightly = (r, since) => new Query([
   Changed("resolution", since, "FIXED"),
   In("product", HIGH_IMPACT_PRODUCTS),
   In("classification", ["Client Software", "Components"]),
-  Chart("keywords", "anywords", HIGH_IMPACT_KEYWORDS),
+  highImpactKeywords(),
   Chart(r.nightly.statusField, "equals", "---"),
   Chart("keywords", "nowords", "intermittent-failure"),
 ]);
