@@ -64,7 +64,7 @@ class Check {
     aiConflict = false,
     columns = [], // extra table columns, mostly status and tracking flags
     source = null, // replaces the single Bugzilla search (see sec_open_on_main.js)
-    // Claude Code skills that go deeper on this check's bugs: [{ name, summary }].
+    // Claude Code skills that go deeper on this check's bugs: [{ name, summary, args? }].
     // Each lives in .claude/skills/<name>/ at the repo root and gets its bugs
     // from bin/check.js, so the query stays here.
     skills = [],
@@ -432,6 +432,7 @@ function channelChecks(c, r) {
       skills: [{
         name: "uplift-risk-review",
         summary: `a low, medium or high risk rating for each uplift patch, with a one-line reason. Run it as /uplift-risk-review ${c.key}`,
+        args: c.key,
       }],
     });
   }
@@ -458,6 +459,7 @@ function channelChecks(c, r) {
       skills: [{
         name: "slack-nudge",
         summary: `a Slack message to each assignee asking whether a fix will land in time, sent only once you approve it. Run it as /slack-nudge ${c.key}.tracking-not-fixed`,
+        args: `${c.key}.tracking-not-fixed`,
       }],
     });
   } else {
@@ -477,6 +479,7 @@ function channelChecks(c, r) {
         skills: [{
           name: "slack-nudge",
           summary: "a Slack message to each assignee asking for a Beta uplift request, sent only once you approve it. Needs a Bugzilla API key in ~/.config/bugzilla/api-key, ~/.config/bugzilla-api-key or $BUGZILLA_API_KEY. Run it as /slack-nudge beta.sec-high-pending-uplift",
+          args: "beta.sec-high-pending-uplift",
         }],
       });
   }

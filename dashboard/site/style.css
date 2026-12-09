@@ -118,7 +118,8 @@ ul.incomplete { margin: 6px 0 0; padding-left: 18px; color: var(--warn); }
 .tag.skill { color: var(--count); border-color: var(--count); }
 .skills { font-size: 13px; border-left: 3px solid var(--count); padding: 2px 10px; margin: 8px 0; }
 .skills p, .skills ul { margin: 4px 0; }
-.skills ul { padding-left: 18px; }
+.skills ul { padding-left: 0; list-style: none; }
+.skills .copy { margin-right: 6px; vertical-align: middle; }
 .pill {
   min-width: 48px; text-align: center; padding: 2px 10px; border-radius: 999px;
   font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap;
@@ -182,6 +183,19 @@ table.bugs td.bug-id a:visited { color: var(--visited); }
 .icon-btn.refresh::before {
   content: ""; width: 14px; height: 14px; background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13.5 8a5.5 5.5 0 1 1-1.6-3.9'/%3E%3Cpath d='M13.5 2.5v3h-3'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+/* Two overlapping sheets for copy, a tick once copied, a cross if the browser refused. */
+.icon-btn.copy::before {
+  content: ""; width: 14px; height: 14px; background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.6' stroke-linejoin='round'%3E%3Crect x='5.5' y='5.5' width='8' height='8' rx='1.5'/%3E%3Cpath d='M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h.5'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+.icon-btn.copy.copied { color: var(--good); }
+.icon-btn.copy.copied::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 8.5l3.5 3.5L13 4.5'/%3E%3C/svg%3E");
+}
+.icon-btn.copy.failed { color: var(--bad); }
+.icon-btn.copy.failed::before {
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M4 4l8 8M12 4l-8 8'/%3E%3C/svg%3E");
 }
 /* A padlock, drawn as a mask so it takes the theme's red. */
 .lock {

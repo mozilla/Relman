@@ -560,7 +560,7 @@ class Row {
     if (c.skills.length) {
       parts.push(h("div", { class: "skills" },
         h("p", {}, h("strong", {}, "Deeper checks in Claude Code"), h("span", { class: "muted" }, " — run from a checkout of this repo")),
-        h("ul", {}, c.skills.map((s) => h("li", {}, h("code", {}, `/${s.name}`), `: ${s.summary}`)))));
+        h("ul", {}, c.skills.map((s) => h("li", {}, copyButton(skillCommand(s)), h("code", {}, skillCommand(s)), `: ${s.summary}`)))));
     }
     if (filtered) {
       parts.push(h("p", { class: "muted small" }, "Bugzilla can't do all of this check's filtering, so the dashboard removes some bugs itself (the \"then:\" lines under ?). Open query in Bugzilla shows the list before that, so expect more bugs there than here."));
@@ -573,6 +573,25 @@ class Row {
     }
     this.panel.replaceChildren(...parts);
   }
+}
+
+const skillCommand = (s) => `/${s.name}${s.args ? ` ${s.args}` : ""}`;
+
+// Icon button that copies `text` to the clipboard; it shows a tick for a moment.
+function copyButton(text) {
+  const btn = h("button", {
+    type: "button", class: "icon-btn copy", title: `Copy ${text}`, "aria-label": `Copy ${text}`,
+    onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        btn.classList.add("copied");
+      } catch {
+        btn.classList.add("failed");
+      }
+      setTimeout(() => btn.classList.remove("copied", "failed"), 1500);
+    },
+  });
+  return btn;
 }
 
 // "?" icon whose hover/focus overlay shows the query as it runs. One shared
