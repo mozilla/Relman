@@ -19,6 +19,8 @@ let releases = null;
 // Bumps on navigation so late results for an old page are dropped. Those
 // queries still finish and fill the cache, so coming back is quick.
 let renderToken = 0;
+// Headline recomputes, run when a Tier 1 row is refreshed. Cleared on each render.
+const onTier1Refresh = [];
 
 // --- helpers ---------------------------------------------------------------
 
@@ -190,6 +192,7 @@ function renderTabs(current) {
 async function route() {
   const page = location.hash.slice(1) || "dashboard";
   const token = ++renderToken;
+  onTier1Refresh.length = 0;
   const main = document.getElementById("main");
   if (!releases) main.replaceChildren(h("p", { class: "muted" }, h("span", { class: "spinner" }), " Finding the live Firefox versions…"));
   try {
@@ -235,7 +238,7 @@ function loadHeadline(page, caption, token) {
   const num = h("div", { class: "big pending" }, h("span", { class: "spinner big-spinner" }));
   const detail = h("div", { class: "muted" }, caption);
   const tier1 = catalogue.pageChecks(page, releases).filter((c) => c.tier === "1");
-  runner.headline(tier1, apiKey()).then((hl) => {
+  const load = () => runner.headline(tier1, apiKey()).then((hl) => {
     if (token === renderToken) fillHeadline(num, detail, hl, caption);
   }).catch((e) => {
     if (token !== renderToken) return;
@@ -243,6 +246,8 @@ function loadHeadline(page, caption, token) {
     num.className = "big error";
     detail.textContent = e.message;
   });
+  load();
+  onTier1Refresh.push(load);
   return [num, detail];
 }
 
@@ -255,19 +260,22 @@ function loadEsrHeadline(token, compact = false) {
   });
   const note = h("div", { class: "muted" }, "Distinct Tier 1 bugs, grouped by ESR tracking flag.");
   const tier1 = catalogue.pageChecks("esr", releases).filter((c) => c.tier === "1");
-  runner.headline(tier1, apiKey(), versions).then((hl) => {
+  const load = () => runner.headline(tier1, apiKey(), versions).then((hl) => {
     if (token !== renderToken) return;
     const partial = hl.incomplete.length > 0;
     nums.forEach((n, i) => {
       n.num.className = `big ${headlineBand(hl.breakdown[i].count, partial)}`;
       n.num.textContent = partial ? `≥ ${hl.breakdown[i].count}` : hl.breakdown[i].count;
     });
+    note.replaceChildren("Distinct Tier 1 bugs, grouped by ESR tracking flag.");
     if (partial) note.append(h("ul", { class: "incomplete" }, hl.incomplete.map((i) => h("li", {}, `${i.title}: ${i.reason}`))));
   }).catch((e) => {
     if (token !== renderToken) return;
     nums.forEach((n) => { n.num.textContent = "error"; n.num.className = "big error"; });
     note.textContent = e.message;
   });
+  load();
+  onTier1Refresh.push(load);
   return [h("div", { class: "headline-row" }, nums.map((n) => n.el)), note];
 }
 
@@ -468,6 +476,8 @@ class Row {
     this.refresh.hidden = false;
     this.showResult();
     this.renderPanel();
+    // The headline reads the same cached result, so it picks up the refresh.
+    if (fresh && this.check.tier === "1") onTier1Refresh.forEach((f) => f());
   }
 
   showResult() {
