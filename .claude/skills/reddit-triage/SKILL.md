@@ -13,6 +13,7 @@ After a Firefox release ships, read the r/firefox release thread and the rest of
 
 - **Release version (`NNN`).** Use the version the user names. Otherwise use the current release from product-details (`https://product-details.mozilla.org/1.0/firefox_versions.json`, `LATEST_FIREFOX_VERSION`; take the major). Derive `NNN-1` (previous release) and `NNN+1` / `NNN+2` (beta / nightly) from it. Never carry a version number over from a previous run or from examples.
 - **Window.** Default: release time → now. Major releases go out around 13:00 UTC (9am ET); the release thread's creation time is a good anchor. The user works in US Eastern time, so "since 9am" means 13:00 UTC (12:00 UTC outside daylight saving). Convert, and state the window in UTC in the output.
+- **Threads or saved exports (optional).** The user may name thread URLs, or give paths to `.json` files or a folder they saved from their browser. Paths mean export mode (see "Export mode") straight away; URLs are threads to cover in addition to the release thread.
 - **Re-run mode.** If this conversation already contains a run, don't redo the full analysis; report only what's new since the last pull plus status changes on tracked bugs (see "Re-runs").
 
 ## Acquiring Reddit data
@@ -33,6 +34,39 @@ These constraints have held on every run; build around them.
 3. **Parsing.** Each Atom `<entry>` has `title`, `updated`, `author/name`, `link@href` (the permalink) and `content` (HTML-escaped body). Strip tags, unescape, and drop the "submitted by" trailer. The comment ID is the last path segment of the permalink (`.../pgh57k8/`); keep the set of seen IDs, since that is how re-runs find new items. A few lines of inline `python3 -I` ElementTree is enough. Don't build a classifier; read the text yourself.
 4. **Scratch goes in `mktemp -d`**, never in this repo or the Gecko checkout. Keep the parser in a different temp directory from the downloaded feeds and pass feed paths as arguments.
 5. **Portability.** The snippets assume a bash-compatible shell: macOS, Linux, WSL, or Git Bash (which Claude Code uses on native Windows and which ships `curl`, `mktemp`, `seq` and `wc`). The User-Agent only needs to look like a real browser; it doesn't have to match the OS you run on. On Windows, Python is often `python` or `py` rather than `python3`, so check with `command -v python3 python py` and use whichever exists. Under PowerShell, translate the snippets rather than running them as written.
+
+### Export mode (when Reddit blocks fetching)
+
+If the user gave saved files, or one probe of `r/firefox/new/.rss` fails with 403 or keeps returning 429 after the retries above, stop fetching and get the data through the user's browser instead. Reddit serves a logged-in browser fine. Don't keep retrying, and don't ask the user to pick a method each time; this is the fallback.
+
+1. **Open the links in the user's Firefox, one tab each; the user clicks Save.** Build the URL list:
+   - each thread: `https://www.reddit.com/r/<sub>/comments/<post_id>/.json?limit=500&sort=new`
+   - a busy thread (200+ comments) also with `&sort=top`, since each response tops out near 500 comments and leaves "more" stubs
+   - the subreddit's newest posts: `https://www.reddit.com/r/firefox/new/.json?limit=100`
+   - a version search: `https://www.reddit.com/r/firefox/search/.json?q=NNN&restrict_sr=1&sort=new&limit=100`
+
+   Create the folder and open the tabs in a single command. Opening a page in the user's own browser is a local action and isn't a fetch from this machine, so it isn't affected by the Reddit block:
+   ```sh
+   mkdir -p ~/Downloads/reddit-NNN
+   open -a Firefox "<url1>" "<url2>" ...        # macOS
+   # Linux: firefox --new-tab "<url>" ...   Windows (Git Bash): start firefox "<url>"
+   ```
+   If Firefox isn't installed, use `open` with no `-a` to fall back to the default browser. Then tell the user, briefly:
+   - In each tab, click **Save** in the JSON viewer's toolbar and save into `~/Downloads/reddit-NNN/`. File names don't matter, because the parser identifies each thread from its contents. There's no "raw" choice in the Cmd+S dialog, so don't suggest one.
+   - If a tab shows a Reddit error or login page instead of JSON, log in to reddit.com in that browser and reload the tab.
+   - If Save fails: open the **Raw Data** tab, click **Copy**, and run `pbpaste > ~/Downloads/reddit-NNN/<any-name>.json`. On Windows use `Get-Clipboard > <name>.json`. In Chrome or Safari, select all and copy, then use the same command.
+   - Say "done" when they're all saved.
+
+   Also print the URLs as a numbered list, in case a tab didn't open. Then wait for the user; don't poll the folder.
+2. **Two rounds is normal.** Start with the release thread, `new.json` and `search.json`. Read the listings, pick the problem-report posts as in "What to collect" (3), then open just those threads the same way. Threads the user names, or threads linked from a bug or a comment, go into the next list too.
+3. **Parse with the bundled script.** Copy the files into a fresh `mktemp -d` (they are untrusted) and run the script from this skill's directory, not from the data folder:
+   ```sh
+   D=$(mktemp -d); cp ~/Downloads/reddit-NNN/*.json "$D"/
+   python3 -I <skill-dir>/parse_export.py --seen "$D/../reddit-NNN-seen.txt" "$D"
+   ```
+   It accepts any mix of files and folders, tells thread exports from listing exports, and prints every comment with `[id|author|UTC time|score]` and indented replies, plus each post's permalink. A comment's permalink is the thread permalink followed by `<comment_id>/`. Threads print their read count against `num_comments` and the number of "more" stubs. Report stubs as a caveat, and ask for the `sort=top` export when there are many. Large output gets persisted to a file, so read that file in full.
+4. **Keep seen IDs for re-runs.** The final `IDS:` line lists every post and comment ID printed. Save it to a seen-IDs file in the scratch area. On the next pass, `--seen` tags those `SEEN`, and the same tabs are simply reopened for the user to save again.
+5. **Everything after acquisition is unchanged:** grouping, Bugzilla matching and the output format. Say "from browser exports" in the opening line, and name any thread you couldn't read.
 
 ### Finding the release thread
 
@@ -127,7 +161,7 @@ Formatting:
 ## Re-runs
 
 When the user asks "any new ones?", "let's do this again" or similar in the same conversation:
-- Re-fetch the release thread (`sort=new`) and `new/.rss` (and any related subreddits already in use). Diff against the comment and post IDs already seen, and fetch comment threads only for new problem posts.
+- Re-fetch the release thread (`sort=new`) and `new/.rss` (and any related subreddits already in use). Diff against the comment and post IDs already seen, and fetch comment threads only for new problem posts. In export mode, reopen the same URLs in their browser (plus any new problem-post threads) and run the parser with `--seen`.
 - **Always re-check tracked bugs** with one REST call (status, `cf_status_*`, severity, `last_change_time`) plus attachment flags; read new comments with `comment?new_since=<last pull>`.
 - Update the groups. If a new report joins an existing group, say so and update the user count. If a reply resolves an earlier item (e.g. "the gradient is a colourway setting"), move it to Not actionable and say why.
 - Keep re-run output short: new reports in the same buckets, then Tracked bugs, then Next steps. If nothing meaningful changed, say so in a couple of lines.
@@ -137,5 +171,6 @@ When the user asks "any new ones?", "let's do this again" or similar in the same
 
 - The Atom feed may not have included every comment on a busy thread.
 - A feed couldn't be fetched after repeated 429s (name it).
+- Export mode: a thread export had "more" stubs (give the count), or a thread wasn't exported.
 - The `moz` MCP wasn't available, so REST was used for bug detail.
 - A bug match is a best guess rather than confirmed.
