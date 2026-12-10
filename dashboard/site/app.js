@@ -349,7 +349,16 @@ function renderSection(section, token) {
   // Tiers that run on load get a refresh instead: their rows have all run.
   const runAll = section.autorun
     ? h("button", { class: "secondary small", onclick: () => rows.forEach((r) => r.reload()) }, "Refresh all")
-    : h("button", { class: "secondary small", onclick: () => rows.forEach((r) => r.run()) }, "Run all");
+    : h("button", {
+      class: "secondary small",
+      // The first click runs what has not run; after that it runs everything again.
+      onclick: (ev) => {
+        const again = ev.currentTarget.dataset.ran === "1";
+        ev.currentTarget.dataset.ran = "1";
+        ev.currentTarget.textContent = "Refresh all";
+        rows.forEach((r) => (again ? r.reload() : r.run()));
+      },
+    }, "Run all");
   const el = h("section", { class: "tier" },
     h("div", { class: "tier-heading" },
       h("h3", {}, section.name, h("span", { class: "muted" }, ` — ${section.subtitle}`)),
