@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Relman Reddit JSON Export",
+  "version": "1.0",
+  "description": "Saves reddit.com .json pages opened by the reddit-triage skill (URLs carrying relman_export=1) into Downloads/reddit-export/ and closes the tab.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "reddit-json-export@relman.mozilla",
+      "strict_min_version": "128.0"
+    }
+  },
+  "permissions": ["downloads", "tabs"],
+  "host_permissions": ["*://*.reddit.com/*"],
+  "background": {
+    "scripts": ["background.js"]
+  }
+}
