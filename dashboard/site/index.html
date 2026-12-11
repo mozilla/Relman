@@ -18,8 +18,15 @@
     <h1><a href="#dashboard">Release Management</a></h1>
     <nav id="tabs"></nav>
     <div id="account"></div>
+    <label id="cache-setting" title="On: data older than 30 minutes is fetched again when you open a page. Off: nothing is fetched again until you refresh it, and a notice says when the data is over 30 minutes old.">
+      <input type="checkbox" id="cache-toggle"> Query result cache
+    </label>
     <button id="theme-toggle" type="button"></button>
   </header>
+  <div id="stale-banner" class="update-banner" role="status" hidden>
+    This data was loaded more than 30 minutes ago and might be stale.
+    <button type="button" id="stale-refresh" class="secondary small">Refresh all</button>
+  </div>
   <main id="main"></main>
 
   <dialog id="key-dialog">

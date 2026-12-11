@@ -1,4 +1,5 @@
 import * as bugzilla from "./lib/bugzilla.js";
+import { cache } from "./lib/http.js";
 import { CACHE_MS } from "./lib/config.js";
 import * as catalogue from "./lib/catalogue.js";
 import * as crashstats from "./lib/crashstats.js";
@@ -191,9 +192,32 @@ function renderTabs(current) {
   );
 }
 
+// Query result cache, kept in local storage. On unless switched off: results older
+// than CACHE_MS are then fetched again when a page asks for them.
+function setupCacheSetting() {
+  const box = document.getElementById("cache-toggle");
+  box.checked = cache.expire = localStorage.getItem("refreshold") !== "off";
+  box.onchange = () => {
+    cache.expire = box.checked;
+    if (box.checked) localStorage.removeItem("refreshold");
+    else localStorage.setItem("refreshold", "off");
+  };
+}
+
+// The rows of the page on screen. The notice at the top shows when any row's
+// result is older than CACHE_MS, as it can after sitting on a page, or when
+// refreshing old data is off and results are kept.
+let pageRows = [];
+function checkStale() {
+  const loaded = pageRows.map((r) => Date.parse(r.result?.ran_at)).filter(Number.isFinite);
+  document.getElementById("stale-banner").hidden = !(Date.now() - Math.min(...loaded) > CACHE_MS);
+}
+
 async function route() {
   const page = location.hash.slice(1) || "dashboard";
   const token = ++renderToken;
+  pageRows = [];
+  checkStale();
   onTier1Refresh.length = 0;
   const main = document.getElementById("main");
   if (!releases) main.replaceChildren(h("p", { class: "muted" }, h("span", { class: "spinner" }), " Finding the live Firefox versions…"));
@@ -321,6 +345,7 @@ async function renderPage(main, page, token) {
   const autorun = {};
   for (const section of catalogue.sections(page, releases)) {
     const { el, rows } = renderSection(section, token);
+    pageRows.push(...rows);
     main.append(el);
     if (section.autorun) autorun[section.tier] = rows;
   }
@@ -488,6 +513,7 @@ class Row {
     this.showResult();
     this.renderPanel();
     this.loadPhabricator(result, fresh);
+    checkStale();
     // The headline reads the same cached result, so it picks up the refresh.
     if (fresh && this.check.tier === "1") onTier1Refresh.forEach((f) => f());
   }
@@ -614,7 +640,7 @@ class Row {
       const r = this.result;
       if (filtered) parts.push(h("p", { class: "muted small" }, `Bugzilla matched ${r.candidates} bugs; ${r.count} are left after the dashboard's own filtering.`));
       if (bugs.length) parts.push(bugTable(bugs, this.sort));
-      parts.push(h("p", { class: "muted small" }, `Ran ${new Date(r.ran_at).toLocaleString()} (results are reused for up to ${CACHE_MS / 60_000} minutes; reload the page for fresh ones).`));
+      parts.push(h("p", { class: "muted small" }, `Ran ${new Date(r.ran_at).toLocaleString()} (results are reused for up to ${CACHE_MS / 60_000} minutes; the refresh icon or a reload fetches fresh ones).`));
     }
     this.panel.replaceChildren(...parts);
   }
@@ -829,6 +855,9 @@ async function renderUpdateBanner() {
 // --- start -----------------------------------------------------------------
 
 setupTheme();
+setupCacheSetting();
+document.getElementById("stale-refresh").onclick = () => pageRows.forEach((r) => r.result && r.reload());
+setInterval(checkStale, 60_000);
 
 setupKeyDialog();
 renderAccount();

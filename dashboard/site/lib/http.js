@@ -20,17 +20,19 @@ export class SourceError extends Error {
 export class Cache {
   done = new Map();
   inflight = new Map();
+  // Off: a stored result never expires, so nothing is fetched again until asked (a refresh or a reload).
+  expire = true;
 
   getOrRun(key, fn, ttl = CACHE_MS, fresh = false) {
     key = JSON.stringify(key);
     const hit = this.done.get(key);
-    if (hit && hit.expires > Date.now() && !fresh) return Promise.resolve(hit.value);
+    if (hit && (hit.expires > Date.now() || !this.expire) && !fresh) return Promise.resolve(hit.value);
     if (!this.inflight.has(key)) {
       this.inflight.set(key, (async () => {
         try {
           const value = await fn();
           const now = Date.now();
-          for (const [k, v] of this.done) if (v.expires <= now) this.done.delete(k);
+          if (this.expire) for (const [k, v] of this.done) if (v.expires <= now) this.done.delete(k);
           this.done.set(key, { expires: now + ttl, value });
           return value;
         } finally {

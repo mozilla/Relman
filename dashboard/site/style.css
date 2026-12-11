@@ -45,7 +45,7 @@ nav { display: flex; gap: 4px; flex: 1; }
 nav a { padding: 6px 12px; border-radius: 6px; color: var(--text); text-decoration: none; }
 nav a:hover { background: var(--idle-bg); }
 nav a.active { background: var(--count-bg); color: var(--count); font-weight: 600; }
-#account { font-size: 14px; white-space: nowrap; }
+#account, #cache-setting { font-size: 14px; white-space: nowrap; }
 #theme-toggle {
   background: none; border: 1px solid var(--border); color: var(--text);
   padding: 3px 9px; font-size: 15px; line-height: 1;
