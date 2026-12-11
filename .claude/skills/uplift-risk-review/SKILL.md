@@ -182,6 +182,18 @@ Release). Missing with no reason given → flag it.
   it is the first line of
   `git log --reverse --format='%h %s' -G'<definition>' origin/<channel>..origin/main -- <file>`;
   treat it as one in step 4.
+- **Compiling is not behaving the same.** When the patch filters, validates,
+  sanitizes or parses data that code it doesn't touch produces (an
+  allow-list, a schema, a `JSON.parse`, a new required field), grep where
+  producers set the field it inspects (`<field> =`, `<field>:`, defaults in
+  base classes included) on `origin/<channel>` and on main, and compare.
+  A producer that sends something the patch now drops or rejects breaks on
+  the branch. Comparing which producers exist is not enough: compare what
+  they send. Bug 2100317's filter dropped autocomplete comments that weren't
+  JSON objects; on main the insecure-password warning row sends JSON, but on
+  esr153 it still sent `""`, so clicking it threw. A producer that differs
+  is a missing dependency: find its bug with the `git log -G` above, run on
+  the producer's file.
 
 
 ### 4. What changed around it: `churn_before`, `churn_after`, `depends_on`
