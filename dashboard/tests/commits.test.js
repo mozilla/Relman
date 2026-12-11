@@ -117,6 +117,19 @@ test("notRelanded: a reland that bumps to a different commit hash still counts",
   assert.equal(notRelanded([...commits, { sha: sha(3), date: "2026-10-01T14:00:00Z", message: bump(h2) }]).has(5), false);
 });
 
+test("notRelanded ignores a backed-out Lando formatting commit", () => {
+  const fmt = "Bug 7: apply code formatting via Lando";
+  const commits = [
+    { sha: sha(1), date: "2026-10-01T12:00:00Z", message: "Bug 7 - Part 1. r=a" },
+    { sha: sha(2), date: "2026-10-01T12:01:00Z", message: fmt },
+    { sha: sha(3), date: "2026-10-01T12:30:00Z", message: `Revert "${fmt}" for causing build bustages failure` },
+  ];
+  assert.equal(notRelanded(commits).has(7), false);
+  // A real patch backed out the same way still counts.
+  commits.push({ sha: sha(4), date: "2026-10-01T13:00:00Z", message: 'Revert "Bug 7 - Part 1. r=a" for bustage' });
+  assert.equal(notRelanded(commits).has(7), true);
+});
+
 test("notRelanded: a stack backed out in one commit is answered by any landing of each bug", () => {
   const out = notRelanded([
     c("2026-10-01T10:00:00Z", "Bug 1 - Count resumptions. r=a"),

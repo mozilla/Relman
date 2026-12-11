@@ -82,7 +82,8 @@ export function backedOut(commits) {
 // reworded subject still counts as missing. A backout that quotes no subject
 // (the older "Backed out changeset" form), or names several bugs (a stack
 // backed out in one commit, which quotes only one patch's subject), is
-// answered by any later landing of the bug.
+// answered by any later landing of the bug. A backed-out Lando formatting
+// commit is ignored.
 export function notRelanded(commits) {
   const ordered = byDate(commits);
   const undone = undoneShas(ordered);
@@ -96,7 +97,7 @@ export function notRelanded(commits) {
       if (kind === "landing") {
         open.get(b)?.delete(subjectKey(original ?? line));
         open.get(b)?.delete(null);
-      } else if (kind === "backout") {
+      } else if (kind === "backout" && !(original !== null && subjectKey(original) === LANDO_FORMATTING)) {
         if (!open.has(b)) open.set(b, new Map());
         open.get(b).set(original === null || bugs.length > 1 ? null : subjectKey(original), c.date);
       }
@@ -112,6 +113,10 @@ function innermostSubject(line) {
   for (let m = line.match(QUOTED); m; m = m[1].match(QUOTED)) s = m[1];
   return s;
 }
+
+// Lando's automatic follow-up commit that reformats a landed stack. It is not
+// a patch of its own, so backing it out leaves nothing missing.
+const LANDO_FORMATTING = "apply code formatting via lando";
 
 const subjectKey = (subject) => subject
   .replace(LANDING, "")
