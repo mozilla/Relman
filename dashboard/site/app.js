@@ -727,6 +727,11 @@ function bugTable(bugs, sort) {
 
 function renderCrashes(channels, token) {
   const el = h("section", { class: "tier" }, h("div", { class: "tier-heading" }, h("h3", {}, "Crash data", h("span", { class: "muted" }, " — from crash-stats"))));
+  // Crash Spikes watches each channel against its seasonal expectation; "current/" scopes it to the current version.
+  const kinds = [...new Set(channels.map((c) => c.kind))];
+  el.append(h("p", { class: "small" }, kinds.flatMap((k, i) => [i ? " · " : "",
+    extLink(`https://crash-spikes.herokuapp.com/dashboard.html#current/Firefox/${k}`, `Crash Spikes: Firefox ${k}`)]),
+  h("span", { class: "muted" }, " (current versions)")));
   // [channel, box, loader, renderer]; Nightly gets its latest builds above the series-wide numbers.
   const boxes = channels.flatMap((c) => [
     ...(c.kind === "nightly" ? [[c, crashstats.latestBuilds, nightlyCrashBlock]] : []),
