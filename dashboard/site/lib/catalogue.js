@@ -142,6 +142,8 @@ const statusUnset = (c) => {
 function secPendingTracking(r) {
   const older = olderThanNightly(r);
   return new Query([...secFixedOnNightly(r),
+    // sec-other bugs do need to be tracked.
+    Chart("keywords", "nowords", "sec-other"),
     anyOf(
       Chart(r.nightly.trackingField, "equals", "---"),
       ...older.map(statusUnset),
