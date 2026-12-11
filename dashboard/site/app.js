@@ -184,7 +184,7 @@ function keyChanged() {
 function renderTabs(current) {
   const nav = document.getElementById("tabs");
   const p = PAGES.find((p) => p.id === current);
-  document.title = p ? `Release Management Dashboard - ${p.label}` : "Release Management Dashboard";
+  document.title = p ? `${p.label} - Release Management Dashboard` : "Release Management Dashboard";
   nav.replaceChildren(
     h("a", { href: "#dashboard", class: current === "dashboard" ? "active" : "" }, "Dashboard"),
     ...PAGES.map((p) => h("a", { href: `#${p.id}`, class: current === p.id ? "active" : "" }, tabLabel(p))),
