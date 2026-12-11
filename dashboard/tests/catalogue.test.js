@@ -145,7 +145,16 @@ test("each uplift filter looks at the next newer branch", () => {
   assert.equal(link.get("title"), "Uplift requested ESR153 fixed in ESR175");
   assert.ok([...link].some(([k, v]) => k.startsWith("f") && v === c.filters[0].fields[0]), "the filtered link adds the field");
   // ESR175 is newer than Beta 158, so there are no versions between them.
-  assert.equal(catalogue.allChecks(transition).get("esr175.uplift-requested").filters.length, 1);
+  assert.equal(catalogue.allChecks(transition).get("esr175.uplift-requested").filters.length, 2);
+});
+
+test("ESR uplift rows end with the ESR-only filter, which needs Phabricator", () => {
+  for (const [id, c] of catalogue.allChecks(releases)) {
+    if (!id.endsWith(".uplift-requested")) continue;
+    const last = c.filters.at(-1);
+    assert.equal(last.derived === "esr_only", c.channel.isEsr, id);
+    if (last.derived) assert.equal(c.filteredQueryUrl(last), null, "Bugzilla can't express it");
+  }
 });
 
 test("the newest ESR also filters on the versions between it and Beta", () => {
@@ -156,7 +165,9 @@ test("the newest ESR also filters on the versions between it and Beta", () => {
   const link = [...new URL(all.get("esr153.uplift-requested").filteredQueryUrl(f)).searchParams];
   assert.ok(f.fields.every((x) => link.some(([, v]) => v === x)), "the link asks for any of them");
   assert.ok(link.some(([k, v]) => k.startsWith("j") && v === "OR"));
-  for (const id of ["esr140.uplift-requested", "beta.uplift-requested", "release.uplift-requested"]) {
+  assert.equal(all.get("esr153.uplift-requested").filters.length, 3); // with the ESR-only filter
+  assert.equal(all.get("esr140.uplift-requested").filters.length, 2);
+  for (const id of ["beta.uplift-requested", "release.uplift-requested"]) {
     assert.equal(all.get(id).filters.length, 1, id);
   }
 });

@@ -487,8 +487,16 @@ class Row {
     this.refresh.hidden = false;
     this.showResult();
     this.renderPanel();
+    this.loadPhabricator(result, fresh);
     // The headline reads the same cached result, so it picks up the refresh.
     if (fresh && this.check.tier === "1") onTier1Refresh.forEach((f) => f());
+  }
+
+  // The AI conflict column and the ESR-only filter read Phabricator, so they
+  // load after the row has shown, with a spinner on their counts until then.
+  async loadPhabricator(result, fresh) {
+    await runner.loadPhabricator(this.check, result, apiKey(), phabToken(), fresh);
+    if (this.result === result) this.renderPanel(); // not superseded by a refresh
   }
 
   showResult() {
@@ -523,39 +531,65 @@ class Row {
     for (const n of c.notes || []) parts.push(h("p", { class: "note" }, n));
 
     const ok = this.result?.state === "ok" && this.result.bugs.length > 0;
-    const ai = c.aiConflict && ok ? this.result.ai_conflict : null; // "ok", "no_token", "failed"
+    // "ok", "no_token" or "failed", or "loading" until Phabricator has answered.
+    const ai = c.aiConflict && ok ? (this.result.ai_conflict ?? "loading") : null;
     // The Show view and the AI choice combine; each one's counts follow the other.
     const aiView = ai === "ok" ? this.aiView : "any";
+    // A filter that needs Phabricator is not offered until it has loaded, and
+    // the view falls back to All if it cannot be used.
+    const esrState = this.result?.esr_only;
+    const derivedView = this.check.filters[this.view]?.derived;
+    if (derivedView && esrState && esrState !== "ok") this.view = -1;
+    const view = derivedView && !esrState ? -1 : this.view; // still loading: show all meanwhile
     const inView = (b, v) => v < 0 || b.filters[v];
     const inAi = (b, a) => a === "any" || (a === "pending") === (b.flags.ai_conflict !== "---");
     const all = this.result?.bugs;
     // Only with a loaded result: a refresh clears it but keeps the chosen view.
-    const narrowed = ok && (this.view >= 0 || aiView !== "any");
-    const bugs = narrowed ? all.filter((b) => inView(b, this.view) && inAi(b, aiView)) : all;
+    const narrowed = ok && (view >= 0 || aiView !== "any");
+    const bugs = narrowed ? all.filter((b) => inView(b, view) && inAi(b, aiView)) : all;
     if (ok && (c.filters.length || ai)) {
       const choice = (pressed, onclick, text) =>
         h("button", { type: "button", class: "secondary small", "aria-pressed": String(pressed), onclick }, text);
       const nView = (v) => all.filter((b) => inView(b, v) && inAi(b, aiView)).length;
-      const view = (v, label) => choice(this.view === v, () => { this.view = v; this.renderPanel(); }, `${label} (${nView(v)})`);
-      const nAi = (a) => all.filter((b) => inView(b, this.view) && inAi(b, a)).length;
-      const aiChoice = (a, label) => choice(aiView === a, () => { this.aiView = a; this.renderPanel(); },
-        ai === "ok" && a !== "any" ? `${label} (${nAi(a)})` : label);
+      const choiceView = (v, label) => {
+        const derived = v >= 0 && c.filters[v].derived;
+        const unavailable = derived && esrState !== "ok";
+        const btn = choice(view === v, () => { this.view = v; this.renderPanel(); }, unavailable ? label : `${label} (${nView(v)})`);
+        if (derived && !esrState) {
+          spin(btn, true);
+          btn.title = "Checking Phabricator…";
+        } else if (unavailable) {
+          btn.disabled = true;
+          btn.title = esrState === "no_token" ? "Needs your Phabricator token" : "Phabricator could not be read";
+        }
+        return btn;
+      };
+      const nAi = (a) => all.filter((b) => inView(b, view) && inAi(b, a)).length;
+      const aiChoice = (a, label) => {
+        const btn = choice(aiView === a, () => { this.aiView = a; this.renderPanel(); },
+          ai === "ok" && a !== "any" ? `${label} (${nAi(a)})` : label);
+        if (ai === "loading") {
+          spin(btn, a !== "any");
+        }
+        return btn;
+      };
       const aiGroup = ai && h("span", {
         role: "group", "aria-label": "AI conflict approval",
         title: ai === "ok" ? "Pending: Lando won't land these until someone approves the AI merge conflict resolution on the revision"
+          : ai === "loading" ? "Checking Phabricator…"
           : ai === "no_token" ? "Needs your Phabricator token" : "Phabricator could not be read",
-      }, "AI conflict approval: ", ai === "ok"
+      }, "AI conflict approval: ", ai === "ok" || ai === "loading"
         ? [aiChoice("any", "Any"), " ", aiChoice("clear", "Not pending"), " ", aiChoice("pending", "Pending")]
         : h("span", { class: "muted" }, ai === "no_token" ? "needs a Phabricator token " : "unavailable"),
       ai === "no_token" ? h("button", { class: "link", onclick: () => openKeyDialog("phabricator") }, "Add a token") : null);
       if (c.filters.length) {
-        parts.push(h("p", { class: "view-filter", role: "group", "aria-label": "Show" }, "Show: ", view(-1, "All"),
-          ...c.filters.flatMap((f, i) => [" ", view(i, f.label)])));
+        parts.push(h("p", { class: "view-filter", role: "group", "aria-label": "Show" }, "Show: ", choiceView(-1, "All"),
+          ...c.filters.flatMap((f, i) => [" ", choiceView(i, f.label)])));
       }
       if (aiGroup) parts.push(h("p", { class: "view-filter" }, aiGroup));
     }
     // Bugzilla can't express the AI choice, so the query link goes while one is made.
-    const queryUrl = aiView !== "any" ? null : this.view >= 0 ? c.filteredQueryUrl(c.filters[this.view]) : c.queryUrl;
+    const queryUrl = aiView !== "any" ? null : view >= 0 ? c.filteredQueryUrl(c.filters[view]) : c.queryUrl;
     const links = queryUrl ? [extLink(queryUrl, "Open query in Bugzilla")] : [];
     const count = narrowed ? bugs.length : this.result?.count;
     const ids = narrowed ? runner.idsLink(bugs) : this.result?.ids_url;
@@ -603,6 +637,12 @@ function copyButton(text) {
     },
   });
   return btn;
+}
+
+// A button waiting on Phabricator: disabled, with a spinner where its count will go.
+function spin(btn, withCount) {
+  if (withCount) btn.append(" (", h("span", { class: "spinner" }), ")");
+  btn.disabled = true;
 }
 
 // "?" icon whose hover/focus overlay shows the query as it runs. One shared

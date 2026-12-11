@@ -12,7 +12,7 @@ import { BUGZILLA_ROW_CAP } from "./config.js";
 import { SourceError, cache } from "./http.js";
 import { Unavailable } from "./postfilters.js";
 import { idsUrl } from "./querydef.js";
-import { aiConflicts } from "./uplift_revisions.js";
+import { aiConflicts, esrOnlyBugs } from "./uplift_revisions.js";
 
 const IDS_URL_MAX = 400; // past this many ids the bug_id link gets too long to open (BugDash's limit too)
 
@@ -40,8 +40,8 @@ export const DERIVED = {
     field: "keywords",
     value: (bug) => ((bug.keywords ?? []).includes("leave-open") ? "leave-open" : "---"),
   },
-  // Filled in from Phabricator by execute() on checks with `aiConflict`.
-  ai_conflict: { field: null, value: (bug) => bug.ai_conflict },
+  // Filled in from Phabricator by loadPhabricator() on checks with `aiConflict`.
+  ai_conflict: { field: null, value: (bug) => bug.ai_conflict ?? "loading…" },
 };
 const fieldsFor = ({ columns, filters, hidden }) =>
   [...new Set([...hidden, ...columns.map((c) => (c in DERIVED ? DERIVED[c].field : c)), ...filters.flatMap((f) => f.fields)])].filter(Boolean);
@@ -64,7 +64,7 @@ function shape(bug, { columns, filters, hidden }) {
     // Hidden in a security group (core-security, dom-core-security, ...).
     security: (bug.groups ?? []).some((g) => g.includes("security")),
     // One entry per check filter: whether this bug is in it.
-    filters: filters.map((f) => f.fields.some((x) => ["fixed", "verified"].includes(bug[x]))),
+    filters: filters.map((f) => !f.derived && f.fields.some((x) => ["fixed", "verified"].includes(bug[x]))),
     // Bugzilla omits a custom flag from REST responses when it is unset.
     // The field was requested, so absent means "---", not "unknown".
     // Hidden fields, which the headline reads but the table does not show.
@@ -102,7 +102,6 @@ async function execute(check, key, opts, fresh, phabToken) {
   bugs = [...bugs].sort((a, b) =>
     (a.last_change_time ?? "").localeCompare(b.last_change_time ?? "") || a.id - b.id);
   const ids = [...new Set(bugs.map((b) => b.id).filter(Boolean))];
-  if (check.aiConflict) extra.ai_conflict = await markAiConflicts(bugs, check.channel.approvalFlag, key, phabToken);
   return {
     state: "ok",
     count: bugs.length,
@@ -115,23 +114,49 @@ async function execute(check, key, opts, fresh, phabToken) {
   };
 }
 
-// Sets each bug's ai_conflict to its revisions awaiting AI conflict approval,
-// or "---". Returns "ok", "no_token" or "failed". Without Phabricator the
-// uplift list still shows, with the column saying why it is empty.
-async function markAiConflicts(bugs, flag, key, phabToken) {
-  let found;
-  let state = "ok";
-  if (!phabToken) state = "no_token";
-  else {
-    try {
-      found = await aiConflicts(bugs.map((b) => b.id), flag, key, phabToken);
-    } catch {
-      state = "failed";
-    }
+// What a row reads from Phabricator, loaded after the row has shown because
+// it can be slow or stall: each bug's pending AI conflict approvals (the
+// ai_conflict column and filter) and whether its patch is only for uplift
+// branches (the ESR-only filter). Fills in the result and sets result.ai_conflict
+// and result.esr_only to "ok", "no_token" or "failed". The Bugzilla part of the
+// row never depends on it. Both read the same bug attachments, fetched once.
+// Runs once per result; later calls get the same promise.
+export function loadPhabricator(check, result, key, phabToken, fresh = false) {
+  if (result.state !== "ok") return Promise.resolve();
+  result.phabricator ??= Promise.all([
+    check.aiConflict ? classifyAiConflicts(check, result, key, phabToken, fresh) : null,
+    check.filters.some((f) => f.derived === "esr_only") ? classifyEsrOnly(check, result, key, phabToken, fresh) : null,
+  ]);
+  return result.phabricator;
+}
+
+// [state, value]: "no_token" without a token, "failed" if the lookup throws.
+async function lookup(phabToken, fn) {
+  if (!phabToken) return ["no_token"];
+  try {
+    return ["ok", await fn()];
+  } catch {
+    return ["failed"];
   }
+}
+
+// Sets each bug's ai_conflict to its revisions awaiting AI conflict approval,
+// or "---"; without Phabricator the column says why it is empty.
+async function classifyAiConflicts(check, result, key, phabToken, fresh) {
+  const [state, found] = await lookup(phabToken, () =>
+    aiConflicts(result.bugs.map((b) => b.id), check.channel.approvalFlag, key, phabToken, fresh));
   const blank = { ok: "---", no_token: "no token", failed: "unavailable" }[state];
-  for (const b of bugs) b.ai_conflict = found?.get(b.id) ?? blank;
-  return state;
+  for (const b of result.bugs) b.flags.ai_conflict = found?.get(b.id) ?? blank;
+  result.ai_conflict = state;
+}
+
+// Fills in the "esr_only" filter: the bugs with a patch only for uplift branches.
+async function classifyEsrOnly(check, result, key, phabToken, fresh) {
+  const i = check.filters.findIndex((f) => f.derived === "esr_only");
+  const [state, found] = await lookup(phabToken, () =>
+    esrOnlyBugs(result.bugs.map((b) => b.id), key, phabToken, fresh));
+  for (const b of result.bugs) b.filters[i] = found?.has(b.id) ?? false;
+  result.esr_only = state;
 }
 
 // `fresh` skips every cached result this check depends on, not just its own.

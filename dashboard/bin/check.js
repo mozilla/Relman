@@ -54,6 +54,8 @@ const keyFile = () => {
 const key = process.env.BUGZILLA_API_KEY?.trim() || keyFile();
 const phabToken = process.env.PHABRICATOR_API_TOKEN || "";
 const result = await runner.run(check, key, opts, { phabToken });
+// The page fills these in after the row shows; a script wants them before it reads the result.
+await runner.loadPhabricator(check, result, key, phabToken);
 const out = {
   id: check.id,
   title: check.title,

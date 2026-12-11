@@ -85,6 +85,17 @@ async function revisionsBy(key, values, token) {
   return out;
 }
 
+// The short name of the repository each of these revisions targets
+// (firefox-autoland, firefox-esr153): Map id -> name, "" when it has none.
+export async function revisionRepositories(ids, token) {
+  const revs = await revisionsBy("ids", ids, token);
+  const phids = [...new Set(revs.map((r) => r.fields.repositoryPHID).filter(Boolean))];
+  // A page of revisions names only a handful of repositories.
+  const repos = phids.length ? await searchAll("diffusion.repository.search", { constraints: { phids } }, token) : [];
+  const names = new Map(repos.map((r) => [r.phid, r.fields.shortName]));
+  return new Map(revs.map((r) => [r.id, names.get(r.fields.repositoryPHID) ?? ""]));
+}
+
 // For each of these revision ids, the revisions awaiting approval of an AI
 // merge conflict resolution, in itself or in any open revision below it in
 // its stack: Map id -> [ids]. Lando lands a stack together, so a pending

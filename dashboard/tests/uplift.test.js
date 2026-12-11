@@ -4,7 +4,7 @@ import { afterEach, test } from "node:test";
 
 import { cache } from "../site/lib/http.js";
 import * as phabricator from "../site/lib/phabricator.js";
-import { UpliftRevisions, aiConflicts, requestedRevisions } from "../site/lib/uplift_revisions.js";
+import { UpliftRevisions, aiConflicts, attachedRevisions, esrOnlyBugs, onlyUpliftRepos, requestedRevisions } from "../site/lib/uplift_revisions.js";
 
 const realFetch = globalThis.fetch;
 afterEach(() => { globalThis.fetch = realFetch; cache.clear(); });
@@ -117,4 +117,54 @@ test("an uplift awaits AI conflict approval through its requested revision or an
   assert.ok(!asked.includes(20) && !asked.includes(60) && !asked.includes(70), "other requests aren't looked up");
   assert.ok(!asked.includes(93), "the walk stops at a landed revision");
   assert.deepEqual([...requestedRevisions(new Map([[99, []]]), esr)], []);
+});
+
+test("a bug is ESR-only when every revision targets an uplift repository", () => {
+  const revisions = attachedRevisions(new Map([
+    [1, [{ file_name: "phabricator-D10-url.txt" }]],
+    [2, [{ file_name: "phabricator-D20-url.txt" }, { file_name: "phabricator-D21-url.txt" }]],
+    [3, [{ file_name: "phabricator-D30-url.txt" }]],
+    [4, [{ file_name: "notes.txt" }]],
+    [5, [{ file_name: "phabricator-D50-url.txt" }]],
+  ]));
+  const repos = new Map([[10, "firefox-esr153"], [20, "firefox-autoland"], [21, "firefox-esr153"], [30, "firefox-beta"], [50, ""]]);
+  // Bug 2 also has an autoland patch, 4 has no revision, 5's repository is unreadable.
+  assert.deepEqual([...onlyUpliftRepos(revisions, repos)].sort(), [1, 3]);
+});
+
+test("loadPhabricator fills in the AI conflict column and ESR-only filter after the row loads", async () => {
+  const { loadPhabricator } = await import("../site/lib/runner.js");
+  const check = { aiConflict: true, channel: { approvalFlag: "approval-mozilla-esr153" }, filters: [{ derived: undefined }, { derived: "esr_only" }] };
+  const result = { state: "ok", bugs: [{ id: 1, filters: [true, false], flags: { ai_conflict: "loading…" } }] };
+  await loadPhabricator(check, result, "key", "");
+  assert.equal(result.ai_conflict, "no_token");
+  assert.equal(result.esr_only, "no_token");
+  assert.equal(result.bugs[0].flags.ai_conflict, "no token");
+  assert.deepEqual(result.bugs[0].filters, [true, false]); // the Bugzilla-based filter is untouched
+  // Runs once per result, and rows without either are left alone.
+  assert.equal(loadPhabricator(check, result, "key", ""), result.phabricator);
+  const other = { state: "ok", bugs: [] };
+  await loadPhabricator({ filters: [] }, other, "key", "tok");
+  assert.equal(other.esr_only, undefined);
+  assert.equal(other.ai_conflict, undefined);
+});
+
+test("the ESR-only lookup reuses the attachments the AI conflict check fetched", async () => {
+  let attachmentRequests = 0;
+  globalThis.fetch = async (url, init) => {
+    if (url.includes("bugzilla")) {
+      attachmentRequests++;
+      return json({ bugs: { 1: [{ file_name: "phabricator-D10-url.txt", is_obsolete: 0, flags: [] }] } });
+    }
+    const params = JSON.parse(new URLSearchParams(init.body).get("params"));
+    const page = (data) => json({ result: { data, cursor: { after: null } } });
+    if (url.endsWith("differential.revision.search")) {
+      return page([{ id: 10, phid: "P10", fields: { status: { value: "needs-review" }, repositoryPHID: "R1" } }]);
+    }
+    if (url.endsWith("diffusion.repository.search")) return page([{ phid: "R1", fields: { shortName: "firefox-esr153" } }]);
+    return page([]);
+  };
+  await aiConflicts([1], "approval-mozilla-esr153", "key", "token");
+  assert.deepEqual([...await esrOnlyBugs([1], "key", "token")], [1]);
+  assert.equal(attachmentRequests, 1);
 });

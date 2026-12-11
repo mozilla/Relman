@@ -96,7 +96,8 @@ class Check {
   }
 
   // The link with one of `filters` applied: "Uplift requested ESR153 fixed in Beta".
-  filteredQueryUrl({ label, fields }) {
+  filteredQueryUrl({ label, fields, derived }) {
+    if (derived) return null; // Bugzilla can't express it
     return this.query.extended(anyOf(...fields.map((f) => Chart(f, "anywords", "fixed,verified"))))
       .buglistUrl(`${this.#listTitle()} ${label[0].toLowerCase()}${label.slice(1)}`);
   }
@@ -427,6 +428,9 @@ function channelChecks(c, r) {
       const range = between.length > 1 ? `${between[0]}–${between.at(-1)}` : between[0];
       filters.push({ label: `Fixed in ${range}`, fields: between.map(status) });
     }
+    // Bugs whose patch is only for this ESR, with no revision for autoland or
+    // main. Phabricator knows each revision's repository, so this needs a token.
+    if (c.isEsr) filters.push({ label: "ESR-only", fields: [], derived: "esr_only" });
     add("uplift-requested", "Uplift requested", "1", upliftRequested(c), {
       columns: ["sec_rating", c.statusField, c.trackingField, newer.statusField, "ai_conflict"],
       filters,

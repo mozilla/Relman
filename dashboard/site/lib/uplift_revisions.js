@@ -14,7 +14,7 @@
 
 import * as bugzilla from "./bugzilla.js";
 import { cache } from "./http.js";
-import { openRevisions, pendingAiConflicts } from "./phabricator.js";
+import { openRevisions, pendingAiConflicts, revisionRepositories } from "./phabricator.js";
 
 // Table columns this check adds; they come from Phabricator, not Bugzilla.
 export const REVISION_COLUMNS = ["revision", "revision_status", "revision_changed", "problem"];
@@ -79,6 +79,9 @@ export class UpliftRevisions {
   }
 }
 
+// The revision id an attachment points at (phabricator-D123-url.txt), or NaN.
+const revisionId = (a) => Number(/^phabricator-D(\d+)-url\.txt$/.exec(a.file_name)?.[1]);
+
 // The revisions carrying a pending `flag` request (approval-mozilla-esr153?)
 // per bug: Map bug id -> revision ids. Only the attachment with the flag
 // counts, so a bug's Beta uplift and ESR uplift are told apart.
@@ -87,18 +90,48 @@ export function requestedRevisions(attachments, flag) {
   for (const [bug, atts] of attachments) {
     const ids = atts
       .filter((a) => !a.is_obsolete && a.flags.some((f) => f.name === flag && f.status === "?"))
-      .map((a) => Number(/^phabricator-D(\d+)-url\.txt$/.exec(a.file_name)?.[1]))
+      .map(revisionId)
       .filter(Boolean);
     if (ids.length) out.set(bug, ids);
   }
   return out;
 }
 
+// Repositories that only ever take uplifts. A revision anywhere else (autoland,
+// main) is the bug's patch for the tree it lands in first.
+const UPLIFT_REPO = /^firefox-(beta|release|esr\d+)$/;
+
+// The attachments of these bugs, fetched once for the AI conflict check and
+// the ESR-only filter, which read the same list. `fresh` refetches.
+const attachmentsOf = (bugIds, key, fresh = false) =>
+  cache.getOrRun(["attachments", key, bugIds], () => bugzilla.attachments(bugIds, key), undefined, fresh);
+
+// The Phabricator revision ids attached to each bug: Map bug id -> [ids].
+export function attachedRevisions(attachments) {
+  return new Map([...attachments].map(([bug, atts]) => [bug, atts.map(revisionId).filter(Boolean)]));
+}
+
+// Bugs whose every revision, open, landed or abandoned, targets an uplift
+// repository, so the patch will never land on main. A revision whose
+// repository cannot be read counts as a main patch, and a bug with no
+// revisions is not listed.
+export async function esrOnlyBugs(bugIds, key, token, fresh = false) {
+  const revisions = attachedRevisions(bugIds.length ? await attachmentsOf(bugIds, key, fresh) : new Map());
+  return onlyUpliftRepos(revisions, await revisionRepositories([...new Set([...revisions.values()].flat())], token));
+}
+
+// revisions: bug -> revision ids; repos: revision id -> repository short name.
+export function onlyUpliftRepos(revisions, repos) {
+  return new Set([...revisions]
+    .filter(([, ids]) => ids.length && ids.every((id) => UPLIFT_REPO.test(repos.get(id) ?? "")))
+    .map(([bug]) => bug));
+}
+
 // Per bug, the revisions awaiting approval of an AI merge conflict resolution
 // in its requested revisions' stacks: Map bug id -> "D1, D2". A pending
 // revision below in the stack can belong to another bug. Bugs with none are left out.
-export async function aiConflicts(bugIds, flag, key, token) {
-  const requested = requestedRevisions(bugIds.length ? await bugzilla.attachments(bugIds, key) : new Map(), flag);
+export async function aiConflicts(bugIds, flag, key, token, fresh = false) {
+  const requested = requestedRevisions(bugIds.length ? await attachmentsOf(bugIds, key, fresh) : new Map(), flag);
   const pending = await pendingAiConflicts([...new Set([...requested.values()].flat())], token);
   const out = new Map();
   for (const [bug, ids] of requested) {
