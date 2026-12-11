@@ -727,20 +727,44 @@ function bugTable(bugs, sort) {
 
 function renderCrashes(channels, token) {
   const el = h("section", { class: "tier" }, h("div", { class: "tier-heading" }, h("h3", {}, "Crash data", h("span", { class: "muted" }, " — from crash-stats"))));
-  const boxes = channels.map((c) => {
+  // [channel, box, loader, renderer]; Nightly gets its latest builds above the series-wide numbers.
+  const boxes = channels.flatMap((c) => [
+    ...(c.kind === "nightly" ? [[c, crashstats.latestBuilds, nightlyCrashBlock]] : []),
+    [c, crashstats.forChannel, crashBlock],
+  ]).map(([c, load, render]) => {
     const box = h("div", { class: "crash" }, h("p", { class: "muted" }, `${c.label}: queued`));
     el.append(box);
-    return [c, box];
+    return [c, box, load, render];
   });
-  const start = () => boxes.forEach(([c, box]) => {
+  const start = () => boxes.forEach(([c, box, load, render]) => {
     box.replaceChildren(h("p", { class: "muted" }, h("span", { class: "spinner" }), ` Loading ${c.label}…`));
-    crashstats.forChannel(c).then((d) => {
-      if (token === renderToken) box.replaceChildren(...crashBlock(d));
+    load(c).then((d) => {
+      if (token === renderToken) box.replaceChildren(...render(d));
     }).catch((e) => {
       if (token === renderToken) box.replaceChildren(h("p", { class: "error" }, `${c.label}: ${e.message}`));
     });
   });
   return { el, start };
+}
+
+// The latest two Nightly builds, each with its top signatures.
+function nightlyCrashBlock(d) {
+  const head = h("h4", {}, `${d.label} — latest builds`);
+  if (d.state !== "ok") return [head, h("p", { class: "warn-text" }, `Unavailable: ${d.message}`)];
+  if (!d.builds.length) return [head, h("p", { class: "muted" }, "No Nightly builds found for today or yesterday.")];
+  const cols = d.builds.map((b) => h("div", { class: "crash-product" },
+    h("h5", {}, `Build ${b.buildId}`, " ", h("span", { class: "big-inline" }, b.total.toLocaleString()), h("span", { class: "muted small" }, " crashes")),
+    b.signatures.length
+      ? h("table", { class: "sigs" }, h("tbody", {}, b.signatures.map((s) => h("tr", {},
+        h("td", { class: "num" }, s.count.toLocaleString()),
+        h("td", { class: "num" }, `${(s.share * 100).toFixed(1)}%`),
+        h("td", {}, extLink(s.url, s.signature)),
+        h("td", { class: "sig-tags" },
+          s.top ? h("span", { class: "pill bad", title: "Over 10 crashes and over 10% of this build's" }, "top crash") : null,
+          s.known ? h("span", { class: "pill count", title: "Always near the top; not worth a bug of its own" }, "known") : null,
+          s.bug ? extLink(`https://bugzilla.mozilla.org/${s.bug}`, `bug ${s.bug}`) : null)))))
+      : h("p", { class: "muted" }, "No crash reports for this build yet.")));
+  return [head, h("div", { class: "crash-products" }, cols), h("p", { class: "muted small" }, d.note)];
 }
 
 function crashBlock(d) {

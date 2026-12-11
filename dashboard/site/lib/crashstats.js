@@ -3,10 +3,12 @@
 // Socorro is asked about the train version's line. It rejects
 // relative dates, so the window start is an absolute timestamp.
 
-import { CRASH_TOP_SIGNATURES, CRASH_WINDOW_DAYS } from "./config.js";
+import { CRASH_TOP_SIGNATURES, CRASH_WINDOW_DAYS, KNOWN_TOP_CRASHES, NIGHTLY_BUILD_SIGNATURES } from "./config.js";
 import { SourceError, cache, getJson } from "./http.js";
 
 const SUPERSEARCH = "https://crash-stats.mozilla.org/api/SuperSearch/";
+const BUGS = "https://crash-stats.mozilla.org/api/Bugs/";
+const BUILDHUB = "https://buildhub.moz.tools/api/search";
 const SITE = "https://crash-stats.mozilla.org";
 
 const NO_RATE =
@@ -56,6 +58,73 @@ async function product(c, name, since) {
     })),
     search_url: `${SITE}/search/?${new URLSearchParams([...params, ["_facets", "signature"]])}`,
   };
+}
+
+// A signature is a "top crash" when it is over 10 crashes and over 10% of its build's.
+export const isTopCrash = (count, total) => count > 10 && count / total > 0.1;
+
+const ymd = (ms) => new Date(ms).toISOString().slice(0, 10).replaceAll("-", "");
+
+// The ids of the latest two Nightly builds, newest first. Two ship a day, so
+// they come from today and yesterday. Buildhub lists the official builds only.
+async function latestNightlyBuilds() {
+  const r = await getJson(BUILDHUB, { json: {
+    size: 0,
+    query: { bool: { must: [
+      { match: { "source.product": "firefox" } },
+      { match: { "target.locale": "en-US" } },
+      { match: { "target.channel": "nightly" } },
+      { regexp: { "build.id": `(${ymd(Date.now())}|${ymd(Date.now() - 86_400_000)}).*` } },
+    ] } },
+    aggs: { builds: { terms: { field: "build.id", size: 2, order: { _key: "desc" } } } },
+  } });
+  return r.aggregations.builds.buckets.map((b) => b.key);
+}
+
+// One build's crashes: its total and top signatures, each with its share of
+// the build's crashes and the latest bug Socorro knows for it.
+async function nightlyBuild(buildId) {
+  const data = await getJson(SUPERSEARCH, { params: [["product", "Firefox"], ["build_id", buildId],
+    ["_results_number", "0"], ["_facets", "signature"], ["_facets_size", String(NIGHTLY_BUILD_SIGNATURES)]] });
+  const sigs = data.facets.signature ?? [];
+  // Only signatures worth a bug are looked up; a failed lookup just leaves out the bug links.
+  const worth = sigs.filter((s) => s.count > 10 && !KNOWN_TOP_CRASHES.includes(s.term)).map((s) => s.term);
+  const bugs = new Map();
+  if (worth.length) {
+    try {
+      for (const h of (await getJson(BUGS, { params: worth.map((s) => ["signatures", s]) })).hits) {
+        bugs.set(h.signature, Math.max(bugs.get(h.signature) ?? 0, h.id));
+      }
+    } catch {}
+  }
+  return {
+    buildId: String(buildId),
+    date: `${String(buildId).slice(0, 4)}-${String(buildId).slice(4, 6)}-${String(buildId).slice(6, 8)}`,
+    total: data.total,
+    signatures: sigs.map((s) => ({
+      signature: s.term,
+      count: s.count,
+      share: data.total ? s.count / data.total : 0,
+      known: KNOWN_TOP_CRASHES.includes(s.term),
+      top: !KNOWN_TOP_CRASHES.includes(s.term) && isTopCrash(s.count, data.total),
+      bug: bugs.get(s.term) ?? null,
+      url: `${SITE}/signature/?${new URLSearchParams([["signature", s.term], ["build_id", buildId]])}`,
+    })),
+  };
+}
+
+// Nightly ships two builds a day: the latest two, one by one, shown above the
+// series-wide numbers from forChannel.
+export async function latestBuilds(c) {
+  const out = { channel: c.key, label: c.label, series: c.version, note: NO_RATE };
+  try {
+    const ids = await cache.getOrRun(["nightly-builds", ymd(Date.now())], latestNightlyBuilds, 5 * 60_000);
+    const builds = await Promise.all(ids.map((id) => cache.getOrRun(["nightly-build", id], () => nightlyBuild(id), 5 * 60_000)));
+    return { ...out, state: "ok", builds };
+  } catch (e) {
+    if (e instanceof SourceError || e instanceof TypeError) return { ...out, state: "error", message: e.message };
+    throw e;
+  }
 }
 
 export async function forChannel(c) {

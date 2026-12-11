@@ -211,6 +211,8 @@ table.bugs td.bug-id a:visited { color: var(--visited); }
 .crash-product h5 { font-size: 14px; margin: 4px 0; }
 table.sigs { font-size: 13px; border-collapse: collapse; width: 100%; }
 table.sigs td { padding: 3px 6px; border-bottom: 1px solid var(--border); word-break: break-all; }
+table.sigs td.sig-tags { white-space: nowrap; width: 1%; }
+table.sigs td.sig-tags > * { margin-left: 4px; }
 table.sigs td.num { text-align: right; white-space: nowrap; width: 70px; font-variant-numeric: tabular-nums; }
 
 dialog { border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text); max-width: 520px; }

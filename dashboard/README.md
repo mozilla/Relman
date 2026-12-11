@@ -5,8 +5,8 @@ shows the counts, with each table opening in place, so you don't have to open se
 
 It is a static site, like [BugDash](https://github.com/mozilla/bugdash): plain
 HTML and ES modules, no build step, no backend, no dependencies. Your browser
-queries Bugzilla, Phabricator, crash-stats, GitHub, whattrainisitnow and product-details
-directly.
+queries Bugzilla, Phabricator, crash-stats, Buildhub, GitHub, whattrainisitnow and
+product-details directly.
 
 ## Run
 
@@ -51,7 +51,7 @@ Each is saved in this browser's local storage and sent only to its own site,
 bugzilla.mozilla.org or phabricator.services.mozilla.com, never to anything
 else. Requests to both refuse to follow redirects, so a key cannot be carried
 to another site. A Content-Security-Policy lets only this site's own scripts
-run and only the six data sources above be contacted. Neither kind of key can
+run and only the seven data sources above be contacted. Neither kind of key can
 be limited to reading, so create ones just for this dashboard that you can
 revoke on their own.
 
@@ -72,7 +72,11 @@ The key never passes through the host, so hosting adds no one who can see it.
 - **Nightly / Beta / Release / ESR**: a headline (distinct bugs across Tier 1; ESR shows four
   numbers by tracking flag instead: release+, beta+, nightly+ and untracked),
   Tiers 1–3, a Misc tier, then crash data. Tiers 1 and 2 run on load. Tier 3
-  and Misc run when you open a row or click **Run all**.
+  and Misc run when you open a row or click **Run all**. On Nightly the crash
+  data starts with the latest two builds (two ship a day, listed by Buildhub), each with
+  its top five signatures, their share of the build's crashes, a "top crash" tag
+  (over 10 crashes and over 10% of the build), a "known" tag for the usual
+  shutdown and OOM signatures, and the latest bug crash-stats has for it.
 - **Misc**: bugs filed today by users.
 
 Row states: a count (red for checks that should read zero); **Nothing waiting**

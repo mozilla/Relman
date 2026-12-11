@@ -53,12 +53,14 @@ function withParams(url, params) {
   return params && params.length ? `${url}?${new URLSearchParams(params)}` : url;
 }
 
-// `form` makes it a POST of those fields, as Phabricator's API expects.
-export async function get(url, { params, headers, redirect = "follow", form } = {}) {
+// `form` makes it a POST of those fields, as Phabricator's API expects;
+// `json` a POST of that object as JSON, as Buildhub's search expects.
+export async function get(url, { params, headers, redirect = "follow", form, json } = {}) {
   try {
     return await fetch(withParams(url, params), {
       headers, redirect, signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
       ...(form ? { method: "POST", body: new URLSearchParams(form) } : {}),
+      ...(json ? { method: "POST", body: JSON.stringify(json), headers: { ...headers, "Content-Type": "application/json" } } : {}),
     });
   } catch (e) {
     throw new SourceError(`${new URL(url).host}: ${e.name} ${e.message}`.trim());

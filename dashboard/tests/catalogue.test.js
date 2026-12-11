@@ -181,3 +181,10 @@ test("an ESR's missing uplift request follows Beta and the newest ESR", () => {
     ["esr115", "Sec-high affected, in Beta and requested for ESR175 but not ESR115"],
   ]) assert.equal(all.get(`${esr}.sec-high-no-uplift-request`).title, title);
 });
+
+test("a top crash is over 10 crashes and over 10% of its build", async () => {
+  const { isTopCrash } = await import("../site/lib/crashstats.js");
+  assert.equal(isTopCrash(30, 200), true);
+  assert.equal(isTopCrash(10, 50), false); // 20%, but not over 10 crashes
+  assert.equal(isTopCrash(30, 400), false); // over 10 crashes, but 7.5%
+});

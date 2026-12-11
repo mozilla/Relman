@@ -22,5 +22,14 @@ export const HTTP_TIMEOUT_MS = 90_000;
 // Crash-stats windows, in days, by channel kind.
 export const CRASH_WINDOW_DAYS = { nightly: 3, beta: 7, release: 14, esr: 14 };
 export const CRASH_TOP_SIGNATURES = 10;
+export const NIGHTLY_BUILD_SIGNATURES = 5; // top signatures per Nightly build
+// Signatures that are always near the top and not worth a bug of their own.
+export const KNOWN_TOP_CRASHES = [
+  "IPCError-browser | ShutDownKill | mozilla::ipc::MessagePump::Run",
+  "IPCError-browser | ShutDownKill | NtYieldExecution",
+  "IPCError-browser | ShutDownKill | EMPTY: no crashing thread identified; ERROR_NO_MINIDUMP_HEADER",
+  "IPCError-browser | ShutDownKill",
+  "OOM | small",
+];
 
 export const GITHUB_REPO = "mozilla-firefox/firefox";
