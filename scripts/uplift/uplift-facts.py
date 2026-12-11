@@ -19,6 +19,11 @@ Per bug:
                on the branch, and its uplifts on any newer channel's branch
   pending      the main commits not on the branch yet, oldest first, with per-file line counts
   apply        those commits applied in order to the branch with `git merge-tree`
+  lazy_missing each `lazy.<name>` an added JS line uses that neither the branch's file nor the
+               patch declares (no getter key, defineLazyGetter or assignment), with the main commit
+               that added the declaration; ESLint's mozilla/valid-lazy fails on these. Read from
+               the uplift revisions' diffs when every one was downloaded (source "uplift"), else
+               from the pending main commits (source "main"); no clean apply needed
   churn_before main commits to the same files, before the fix, that the branch doesn't have, each
                marked touches_fix_lines when it changed the lines the fix changes
   churn_after  later commits to the same files on main
@@ -58,6 +63,8 @@ REVERTS_RE = re.compile(r"This reverts commit ([0-9a-f]{7,40})")
 REVISION_RE = re.compile(r"phabricator\.services\.mozilla\.com/(D\d+)")
 FORM_FIELD_RE = re.compile(r"^- \*\*(.+?)\*\*:\s?(.*)$")
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? ")
+LAZY_USE_RE = re.compile(r"\blazy\.([A-Za-z_$][\w$]*)")
+JS_FILE_RE = re.compile(r"\.(m?js|jsx)$")
 TRAILER_RE = re.compile(r"\s+(r|a|sr)=\S.*$")
 
 
@@ -234,6 +241,49 @@ class Tree:
             head = self.git("commit-tree", out.splitlines()[0], "-p", head, "-m", "uplift check").strip()
         return {"clean": True}
 
+    def lazy_missing(self, patches: list[str], branch: str) -> list[dict]:
+        """`lazy.<name>` uses the patches add that neither they nor the branch's file declare.
+
+        The symbol behind a lazy getter usually exists on the branch, so grepping for its
+        definition passes; what goes missing is the getter key in this file's `lazy` object, which
+        on main came from a commit that wasn't uplifted (Bug 2089082 on release used lazy.A2UI,
+        whose key came from Bug 2088273). Works on patch text, so it runs when `apply` conflicts:
+        uplifts rebased by hand usually do.
+        """
+        uses: dict[tuple[str, str], int] = {}
+        added: dict[str, list[str]] = {}
+        for patch in patches:
+            path = None
+            for line in patch.splitlines():
+                if line.startswith("+++ "):
+                    path = line[6:] if line.startswith("+++ b/") else None
+                elif path and line.startswith("+"):
+                    added.setdefault(path, []).append(line[1:])
+                    if JS_FILE_RE.search(path):
+                        for name in LAZY_USE_RE.findall(line):
+                            uses.setdefault((path, name), 0)
+        missing = []
+        for path, name in sorted(uses):
+            rc, out, _ = trainlib.git_rc(self.repo, "show", f"{self.ref(branch)}:{path}")
+            text = (out if rc == 0 else "") + "\n" + "\n".join(added.get(path, []))
+            # No lazy object of its own (handed one from elsewhere): nothing to check.
+            if not re.search(r"\b(const|let|var)\s+lazy\s*=", text):
+                continue
+            n = re.escape(name)
+            declared = (rf"^\s*(?:{n}|[\"']{n}[\"'])\s*:", rf"^\s*{n}\s*,\s*$",
+                        rf"\bdefine\w*\(\s*lazy\s*,\s*[\"']{n}[\"']", rf"\blazy\.{n}\s*=[^=]")
+            if any(re.search(d, text, re.M) for d in declared):
+                continue
+            key = name.replace("$", r"\$")  # -G is a POSIX regex: no \s, and $ is an anchor
+            rc, out, _ = trainlib.git_rc(
+                self.repo, "log", "--reverse", "--format=%h%x1f%s", "-G", rf"^[[:space:]]*{key}[[:space:]]*:",
+                f"{self.ref(branch)}..{self.ref('main')}", "--", path)
+            first = out.splitlines()[0].split("\x1f") if rc == 0 and out.strip() else None
+            missing.append({"file": path, "name": name,
+                            "declared_on_main_by": {"sha": first[0], "subject": first[1],
+                                                    "bugs": bugs_of(first[1])} if first else None})
+        return missing
+
     def touching_fix_lines(self, sha: str, since: str) -> set[str]:
         """Commits in since..sha^ that changed the lines `sha` changes, hunk by hunk (`git log -L`)."""
         hits, path = set(), None
@@ -338,6 +388,9 @@ def facts(bug: str, channel: str, branch: str, newer: list[str], tree: Tree, upl
                                + tree.landings(bug, f"{main_ref}..{tree.ref(n)}") for n in newer}},
         "pending": pending,
         "apply": tree.apply([c["sha"] for c in pending], branch) if pending else None,
+        # Replaced in main() from the uplift revisions' own diffs once they are downloaded.
+        "lazy_missing": ({"source": "main", "missing": tree.lazy_missing(
+            [tree.git("show", "--format=", c["sha"]) for c in pending], branch)} if pending else None),
         "churn_before": churn_before,
         "churn_after": churn_after,
     }
@@ -393,6 +446,11 @@ def main():
             read_revisions(entries, token, args.diffs)
         except (OSError, RuntimeError, ValueError) as e:
             out["ai_change"] = f"not read: {e}"
+    for b in out["bugs"]:
+        atts = [e for e in b["uplift"]["attachments"] if e.get("revision")]
+        if atts and all(e.get("diff_file") for e in atts):
+            patches = [Path(e["diff_file"]).read_text() for e in atts]
+            b["lazy_missing"] = {"source": "uplift", "missing": tree.lazy_missing(patches, args.channel)}
     json.dump(out, sys.stdout, indent=1)
     print()
 

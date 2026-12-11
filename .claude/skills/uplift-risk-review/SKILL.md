@@ -182,6 +182,18 @@ Release). Missing with no reason given → flag it.
   it is the first line of
   `git log --reverse --format='%h %s' -G'<definition>' origin/<channel>..origin/main -- <file>`;
   treat it as one in step 4.
+- **`lazy_missing`: a lazy getter the file doesn't declare.** A
+  definition grep passes for `lazy.<name>`, because the module behind it is
+  on the branch. What goes missing is the key in this file's `lazy` object.
+  The script checks every `lazy.<name>` the patch adds against the branch's
+  file plus the patch's own lines (`source` `uplift`: the revisions' diffs;
+  `main`: the main commits, when a diff wasn't read). It runs even when
+  `apply` conflicts. Each entry is a missing dependency, and ESLint
+  (`mozilla/valid-lazy`) fails the push on it. `declared_on_main_by` names
+  the bug that added the key; treat it as one in step 4. The fix is often
+  just the one key line, not that bug. Bug 2089082 on release used
+  `lazy.A2UI`, whose key came from 2088273, which wasn't uplifted. Null when
+  nothing is pending.
 - **Compiling is not behaving the same.** When the patch filters, validates,
   sanitizes or parses data that code it doesn't touch produces (an
   allow-list, a schema, a `JSON.parse`, a new required field), grep where
