@@ -113,21 +113,21 @@ async function renderAccount() {
   const box = document.getElementById("account");
   const parts = Object.keys(CREDENTIALS).map((kind) => {
     const c = CREDENTIALS[kind];
-    const part = h("span", {});
-    const show = (...children) => part.replaceChildren(h("span", { class: "muted" }, `${c.label}: `), ...children);
+    const part = h("div", { class: "setting" });
+    const show = (...children) => part.replaceChildren(h("span", { class: "muted" }, c.label), h("span", {}, ...children));
     const value = credential(kind);
     if (!value) {
-      show(h("button", { class: "link", onclick: () => openKeyDialog(kind) }, "add"));
+      show(h("button", { type: "button", class: "link", onclick: () => openKeyDialog(kind) }, "add"));
       return part;
     }
     show(h("span", { class: "muted" }, "checking…"));
     c.name(value).then(
-      (name) => show(h("span", {}, name, " "), h("button", { class: "link", onclick: () => openKeyDialog(kind) }, "change")),
+      (name) => show(h("span", {}, name, " "), h("button", { type: "button", class: "link", onclick: () => openKeyDialog(kind) }, "change")),
       (e) => show(h("span", { class: "error", title: e.message }, c.rejected(e) ? "rejected " : "could not check "),
-        h("button", { class: "link", onclick: () => openKeyDialog(kind) }, "fix")));
+        h("button", { type: "button", class: "link", onclick: () => openKeyDialog(kind) }, "fix")));
     return part;
   });
-  box.replaceChildren(...parts.flatMap((p, i) => (i ? [h("span", { class: "muted" }, " · "), p] : [p])));
+  box.replaceChildren(...parts);
 }
 
 function openKeyDialog(kind = "bugzilla") {
@@ -856,6 +856,7 @@ async function renderUpdateBanner() {
 
 setupTheme();
 setupCacheSetting();
+document.getElementById("settings-button").onclick = () => document.getElementById("settings-dialog").showModal();
 document.getElementById("stale-refresh").onclick = () => pageRows.forEach((r) => r.result && r.reload());
 setInterval(checkStale, 60_000);
 

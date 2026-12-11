@@ -45,12 +45,17 @@ nav { display: flex; gap: 4px; flex: 1; }
 nav a { padding: 6px 12px; border-radius: 6px; color: var(--text); text-decoration: none; }
 nav a:hover { background: var(--idle-bg); }
 nav a.active { background: var(--count-bg); color: var(--count); font-weight: 600; }
-#account, #cache-setting { font-size: 14px; white-space: nowrap; }
-#theme-toggle {
+#settings-dialog { min-width: 420px; }
+#settings-dialog h3 { font-size: 14px; margin: 16px 0 4px; }
+/* One row per setting: its name on the left, its control on the right. */
+.setting { display: grid; grid-template-columns: 150px 1fr; align-items: center; gap: 8px; min-height: 30px; }
+dialog input[type="checkbox"] { width: auto; }
+#settings-button, #theme-toggle {
   background: none; border: 1px solid var(--border); color: var(--text);
   padding: 3px 9px; font-size: 15px; line-height: 1;
 }
-#theme-toggle:hover { border-color: var(--accent); }
+#settings-button { font-size: 32px; padding: 2px 12px; }
+#settings-button:hover, #theme-toggle:hover { border-color: var(--accent); }
 
 main { max-width: 1200px; margin: 0 auto; padding: 16px 24px 64px; }
 h2 { font-size: 18px; margin: 24px 0 8px; }
