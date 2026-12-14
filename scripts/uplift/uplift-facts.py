@@ -34,6 +34,12 @@ Per bug:
                marked touches_fix_lines when it changed the lines the fix changes
   churn_after  later commits to the same files on main
 
+Per uplift attachment, try: reviewbot's newest try push for the revision (null if none): the branch
+version it was based on, the diff it built and whether that's the latest (or makes the same change),
+and its jobs: how many, whether all finished, the ones that didn't succeed, the builds, toolchains and lints that did.
+A failed lookup reads
+"not read: ..."; one that couldn't reach back to the revision's creation reads "not searched: ...".
+
 Usage:
   uplift-facts.py beta                  # every bug in the dashboard's beta.uplift-requested
   uplift-facts.py beta --fixed-newer    # only those fixed on a newer channel (the dashboard's filters)
@@ -306,6 +312,7 @@ def read_revisions(entries: list[dict], token: str, diffs: Path | None) -> None:
         ai = f.get("aiChange")
         e["ai_change"] = ai
         e["diff_id"] = int(f["diffID"])  # a string here, while aiChange's ids are numbers
+        e["created"] = f["dateCreated"]
         if diffs:
             wanted = {"diff_file": e["diff_id"]}
             if ai and ai.get("kind") == "merge-conflict":
@@ -320,6 +327,92 @@ def read_revisions(entries: list[dict], token: str, diffs: Path | None) -> None:
                     e[field] = str(path)
                 except (OSError, RuntimeError) as err:
                     e.setdefault("read_errors", []).append(f"{field}: {err}")
+
+
+TRY = "https://treeherder.mozilla.org/api/project/try"
+TC_QUEUE = "https://firefox-ci-tc.services.mozilla.com/api/queue/v1"
+
+
+def changed_lines(diff: str) -> list[list[str]]:
+    """Each file's added and removed lines in order, files sorted: equal for two diffs that make the same change."""
+    files = []
+    for ln in diff.split("\n"):  # splitlines() also breaks at form feeds inside a line
+        if ln.startswith("diff --git "):
+            files.append([ln])
+        elif ln.startswith(("+", "-")) and files:
+            files[-1].append(ln)
+    return sorted(files)
+
+
+def summarize_jobs(rows: list[dict]) -> dict:
+    """The latest run of each job of a push: how many, whether all finished, the ones that didn't
+    succeed, cancelled ones included, and the builds, toolchains and lints that succeeded. A decision task that succeeded alone isn't complete: its jobs
+    aren't listed yet. One that failed is: nothing else will run."""
+    latest = {r["job_type_name"]: r for r in sorted(rows, key=lambda r: r["id"])}
+    failed = sorted(f"{n} ({r['result']}, task {r['task_id']})" for n, r in latest.items()
+                    if r["state"] == "completed" and r["result"] != "success")
+    return {"jobs": len(latest), "failed": failed,
+            "passed": sorted(n for n, r in latest.items()
+                             if n.startswith(("build-", "toolchain-", "source-test-")) and r["result"] == "success"),
+            "complete": (len(latest) > 1 or bool(failed)) and all(r["state"] == "completed" for r in latest.values())}
+
+
+def tested_diff(target_phid: str, token: str) -> int:
+    """The diff a reviewbot try push built: its decision parameters name a Harbormaster build target,
+    whose build's buildable is the diff."""
+    phid = target_phid
+    for method, field in (("harbormaster.target.search", "buildPHID"), ("harbormaster.build.search", "buildablePHID"),
+                          ("harbormaster.buildable.search", "objectPHID")):
+        phid = conduit(method, {"constraints": {"phids": [phid]}}, token)["data"][0]["fields"][field]
+    return conduit("differential.diff.search", {"constraints": {"phids": [phid]}}, token)["data"][0]["id"]
+
+
+def try_push(push: dict, entry: dict, token: str, channel: str, version: str) -> dict:
+    rows = trainlib.fetch_json(f"{TRY}/jobs/?" + urllib.parse.urlencode({"push_id": push["id"], "count": 2000}))["results"]
+    decision = next((r for r in rows if r["job_type_name"] == "Gecko Decision Task"), None)
+    # A running decision task hasn't published its parameters yet.
+    params = dict(re.findall(r"^(version|phabricator_diff): '?([^'\n]*)'?$", trainlib.fetch_text(
+        f"{TC_QUEUE}/task/{decision['task_id']}/artifacts/public/parameters.yml"), re.M)) \
+        if decision and decision["state"] == "completed" else {}
+    try:
+        diff_id = tested_diff(params["phabricator_diff"], token) if params.get("phabricator_diff", "null") != "null" else None
+    except (OSError, RuntimeError, ValueError, KeyError, IndexError) as err:
+        diff_id = f"not read: {err}"  # the jobs' results still count for something
+    out = {"push": push["id"], "url": f"https://treeherder.mozilla.org/jobs?repo=try&revision={push['revision']}",
+           "version": params.get("version"),
+           # Release N and ESR N share a major version; only an ESR's has the suffix.
+           "on_branch": params.get("version", "").split(".")[0] == version.split(".")[0]
+                        and params["version"].endswith("esr") == channel.startswith("esr"),
+           "diff_id": diff_id, "latest_diff": diff_id == entry.get("diff_id")}
+    # Lando uploads a new diff when it lands, and developers update theirs: an older diff that makes the
+    # same change still speaks for the latest one.
+    if isinstance(diff_id, int) and not out["latest_diff"]:
+        try:
+            out["same_as_latest"] = changed_lines(conduit("differential.getrawdiff", {"diffID": diff_id}, token)) == \
+                changed_lines(conduit("differential.getrawdiff", {"diffID": entry["diff_id"]}, token))
+        except (OSError, RuntimeError) as err:
+            out["same_as_latest"] = f"not read: {err}"
+    return out | summarize_jobs(rows)
+
+
+def read_try(entries: list[dict], token: str, channel: str, version: str) -> None:
+    """Adds try to each entry: reviewbot's newest try push for the revision, with the diff it built and
+    its jobs' results, or None when there is none (private revisions often get none)."""
+    since = min(e["created"] for e in entries) - 600
+    pushes = trainlib.fetch_json(f"{TRY}/push/?" + urllib.parse.urlencode(
+        {"author": "reviewbot", "push_timestamp__gte": since, "count": 1000, "full": "true"}))["results"]
+    oldest = pushes[-1]["push_timestamp"] if len(pushes) == 1000 else since
+    for e in entries:
+        # Only the push for this revision: the one for a revision above it in a stack carries its commit too.
+        mine = re.compile(rf"try_task_config for https://phabricator\.services\.mozilla\.com/{e['revision']}\b")
+        push = next((p for p in pushes if any(mine.search(r["comments"]) for r in p["revisions"])), None)
+        if push is None:
+            e["try"] = None if e["created"] >= oldest else "not searched: older than reviewbot's last 1000 try pushes"
+            continue
+        try:
+            e["try"] = try_push(push, e, token, channel, version)
+        except (OSError, RuntimeError, ValueError, KeyError, IndexError) as err:
+            e["try"] = f"not read: push {push['id']}: {err}"
 
 
 def channels() -> list[tuple[str, str]]:
@@ -826,7 +919,8 @@ def main():
     ap.add_argument("--diffs", type=Path, help="write each uplift revision's raw diff to this directory")
     args = ap.parse_args()
 
-    keys = [k for k, _ in channels()]
+    versions = dict(channels())
+    keys = list(versions)
     if args.channel not in keys:
         sys.exit(f"error: no channel {args.channel}; the dashboard has {', '.join(keys)}")
     # Branches closer to Nightly: an ESR request's patch may already be on release and beta.
@@ -878,6 +972,15 @@ def main():
             read_revisions(entries, token, args.diffs)
         except (OSError, RuntimeError, ValueError) as e:
             out["ai_change"] = f"not read: {e}"
+        # Evidence when it's there, never a reason to stop: the review goes on without it.
+        if read := [e for e in entries if "created" in e]:
+            try:
+                read_try(read, token, args.channel, versions[args.channel])
+            except (OSError, RuntimeError, ValueError, KeyError) as e:
+                out["try"] = f"not read: {e}"
+    for e in entries:
+        # Every attachment gets try, so an absent key never passes for "no push found".
+        e.setdefault("try", out.get("try") or out.get("ai_change") or f"not read: revision {e.get('ai_change')}")
     for b in out["bugs"]:
         atts = [e for e in b["uplift"]["attachments"] if e.get("revision")]
         if atts and all(e.get("diff_file") for e in atts):

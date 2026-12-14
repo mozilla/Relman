@@ -126,6 +126,8 @@ Each bug's record, and what to do with it:
   or "not in the dashboard check" (the bug isn't in the dashboard's queue):
   nothing below its revisions was looked up, so only their own `ai_change`
   counts.
+- **`try`**: reviewbot's try push for this revision, if it made one. Step 3
+  says how it counts.
 - **`form`**: the latest `firefox-<channel> Uplift Approval Request`, parsed:
   the developer's risk rating and reason, test coverage, whether it's verified
   in Nightly, string changes, user impact if declined. `count` > 1 means there
@@ -245,6 +247,49 @@ Release). Missing with no reason given → flag it.
   check sees a missing include, a default argument used differently, or a
   change in behaviour, so *Applying is not compiling* above still applies.
   Null when nothing is pending.
+- **`try`: reviewbot built it on try.** Reviewbot pushes most revisions to
+  try with builds (`build-*`) and lints (`source-test-*`) picked for the
+  files they touch, sometimes the toolchains they need (`toolchain-*`), and
+  sometimes other jobs. Only builds, toolchains and lints count here. Never
+  wait for a push: without one the review goes on as above. Null means none
+  was found. Private revisions often get none, and that is normal, not a
+  risk. "not read: ..." means the lookup failed, and "not searched: ..."
+  that it couldn't reach back to when the revision was made: say so in the
+  notes. A push counts only when `on_branch` is true (its `version` is the
+  channel's) and it built the patch as it will land: `latest_diff`, or
+  `same_as_latest` is `true`. A `diff_id` or `same_as_latest` that is null
+  or "not read: ..." means that's unknown. Otherwise say what it built and
+  set it aside. When it counts, read `failed` first, finished or not:
+  - **A build, toolchain or lint `busted` or `testfailed`:** read its
+    failure lines (`failure` in the output) with
+    `python3 scripts/ci/failure-facts.py <task> --no-fetch --out ~/tmp/uplift-<channel>/ci-failure`,
+    `<task>` being the entry's task id. When they point at what the patch
+    adds or changes, it doesn't build or lint on the branch as posted: rate
+    **high**, lead
+    **Why** with "try: `<job>` failed", and find the cause as for
+    `build_breaks` (a failed ESLint is often a `lazy_missing` entry). When
+    the branch already has the cause, note it and don't rate on it.
+    `cargo-audit` runs only when `Cargo.lock` changes, so it reports every
+    yanked or vulnerable crate the branch already has: on esr153 it failed
+    Bug 2089884's uplift over a `pin-project-lite` the patch didn't touch.
+  - **`Gecko Decision Task` in `failed`:** the push built nothing. Note it
+    and set the push aside.
+  - **Any other entry in `failed`:** note it and don't rate on it. That
+    covers an `exception` (usually infrastructure), a `usercancel` or
+    `superseded` job (it proves nothing either way), and jobs other than
+    builds, toolchains and lints (`dte-ui-test-*` fails on every push that
+    runs it).
+
+  Then, with no failure of the first kind: a push that isn't `complete` is
+  still running, so say so and rate on the rest. A `complete` one shows
+  what `passed` lists. With a `build-*` job there, put "builds on try
+  (`<those platforms>`)" in **Why**. It sets aside a compiled-language
+  `build_breaks` entry in code those builds compile (say so under the
+  table), but not a JS one, since the builds run no tests. Test files still
+  get *Applying is not compiling*. With no `build-*` job but a
+  `source-test-*` one, put "lints on try", which sets nothing aside;
+  `toolchain-*` entries don't change that. With neither, the push shows
+  nothing.
 - **Compiling is not behaving the same.** When the patch filters, validates,
   sanitizes or parses data that code it doesn't touch produces (an
   allow-list, a schema, a `JSON.parse`, a new required field), grep where
@@ -437,7 +482,8 @@ still awaits approval: `ai_pending_in_stack`, or each revision's
 the stack, a dependency or
 follow-up that isn't on the branch, a developer comment
 that limits what the fix achieves, a disagreement
-with the developer's rating. When a bug is gated, give the pref and its value
+with the developer's rating, a try push that failed, is still running, or
+built a different change. When a bug is gated, give the pref and its value
 on the branch, e.g. `gfx.webrender.svg-simple-clips = false on beta (all
 platforms)`.
 
