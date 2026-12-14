@@ -1,6 +1,6 @@
 ---
 name: uplift-risk-review
-description: Risk-review the pending uplift requests from the dashboard's "Uplift requested" check (<channel>.uplift-requested, on the Beta, Release and ESR tabs) — for each bug, read the uplift patch itself (the branch-specific Phabricator revision, which can differ from what landed on main), the uplift request form, and how the fix has done on Nightly, and rate it low, medium or high risk with a one-line reason. Use when asked things like "review the uplift requests", "how risky are the beta uplifts", "anything risky in the esr115 uplift queue", "risk check the release uplifts". Takes the channel as an optional argument, e.g. `/uplift-risk-review esr115`.
+description: Risk-review the pending uplift requests from the dashboard's "Uplift requested" check (<channel>.uplift-requested, on the Beta, Release and ESR tabs) — for each bug, read the uplift patch itself (the branch-specific Phabricator revision, which can differ from what landed on main), the uplift request form, and how the fix has done on Nightly, and rate it low, medium or high risk with a one-line reason. Use when asked things like "review the uplift requests", "how risky are the beta uplifts", "anything risky in the esr115 uplift queue", "risk check the release uplifts". Takes the channel as an optional argument, e.g. `/uplift-risk-review esr115`, then asks whether to review everything pending or only what is already fixed on a newer channel.
 ---
 
 # Uplift risk review
@@ -28,6 +28,25 @@ The count is `count` from
 `node dashboard/bin/check.js <key>.uplift-requested --json`. Call the chosen
 key `<channel>`.
 
+## Which bugs
+
+Uplifts are only taken once the fix is on a newer channel, so the person
+running this may want just those. Get the counts:
+
+```sh
+python3 scripts/uplift/uplift-facts.py <channel> --counts
+```
+
+It prints `all`, `fixed_newer` and `filters`: the dashboard's filter labels for
+the channel, which are the ones `fixed_newer` counts any of (Beta: "Fixed in
+Nightly"; Release: "Fixed in Beta"; the newest ESR: "Fixed in Beta", "Fixed in
+154–162", "ESR-only"; an older ESR: "Fixed in ESR153", "ESR-only"). Ask with
+AskUserQuestion, two options, each with its count: **Everything pending**
+(`all`), or **Fixed in <the labels, joined with " or ">** (`fixed_newer`).
+Don't mark either option "(Recommended)": it's the person's call. Skip the question when `fixed_newer` equals `all`, or when `all` is 0. Choosing
+the second adds `--fixed-newer` to the command below; the report says which
+scope was reviewed.
+
 ## Gather the facts
 
 The query lives in the dashboard (`dashboard/site/lib/catalogue.js`, check id
@@ -35,7 +54,7 @@ The query lives in the dashboard (`dashboard/site/lib/catalogue.js`, check id
 skill. One script gets the bugs from it and collects everything mechanical:
 
 ```sh
-python3 scripts/uplift/uplift-facts.py <channel> --diffs ~/tmp/uplift-<channel>/diffs
+python3 scripts/uplift/uplift-facts.py <channel> [--fixed-newer] --diffs ~/tmp/uplift-<channel>/diffs
 ```
 
 It fetches the Firefox checkout first (the one the release-note scripts use;
@@ -55,6 +74,7 @@ report is done.
 
 - **`bugs` empty and no `errors`:** report "No pending uplift requests on
   <channel>." and stop.
+- **`scope`:** "all pending", or the filters that were applied.
 - **`errors`:** a bug the script couldn't read. Say which and why in the
   report; don't leave it out silently.
 - **`branch_head`:** the commit read, for the report's last line.
@@ -421,8 +441,8 @@ with the developer's rating. When a bug is gated, give the pref and its value
 on the branch, e.g. `gfx.webrender.svg-simple-clips = false on beta (all
 platforms)`.
 
-End with one line: the channel, how many bugs, and the commit read
-(`branch_head`). Then a Bugzilla link that opens every bug analyzed, in the
+End with one line: the channel, the scope (`scope`), how many bugs, and the
+commit read (`branch_head`). Then a Bugzilla link that opens every bug analyzed, in the
 table's order, including any listed under `errors`:
 
 ```

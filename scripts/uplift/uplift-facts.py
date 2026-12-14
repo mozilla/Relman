@@ -36,6 +36,7 @@ Per bug:
 
 Usage:
   uplift-facts.py beta                  # every bug in the dashboard's beta.uplift-requested
+  uplift-facts.py beta --fixed-newer    # only those fixed on a newer channel (the dashboard's filters)
   uplift-facts.py esr115 2079560        # just these bugs
   uplift-facts.py release --no-fetch
   uplift-facts.py esr153 --diffs ~/tmp/uplift-esr153
@@ -819,6 +820,9 @@ def main():
     ap.add_argument("bugs", nargs="*", help="default: the dashboard's <channel>.uplift-requested")
     ap.add_argument("--repo", help="Firefox checkout (default: the relnotes scripts' one)")
     ap.add_argument("--no-fetch", action="store_true")
+    ap.add_argument("--fixed-newer", action="store_true",
+                    help="only the bugs the dashboard's filters for fixed on a newer channel pass (any of them)")
+    ap.add_argument("--counts", action="store_true", help="print how many bugs there are with and without --fixed-newer, and stop")
     ap.add_argument("--diffs", type=Path, help="write each uplift revision's raw diff to this directory")
     args = ap.parse_args()
 
@@ -828,22 +832,33 @@ def main():
     # Branches closer to Nightly: an ESR request's patch may already be on release and beta.
     newer = [k for k in keys[:keys.index(args.channel)] if not k.startswith("esr")]
 
+    token = phab_token()
+    check = dashboard_check(args.channel, token)
+    if check.get("state") != "ok" and (args.counts or args.fixed_newer or not args.bugs):
+        sys.exit(f"error: {args.channel}.uplift-requested: {check.get('message') or check.get('state')}")
+    labels = check.get("filters", [])
+    # The ESR-only filter reads Phabricator: without it those bugs would drop out silently.
+    if (args.counts or args.fixed_newer) and check.get("esr_only", "ok") != "ok":
+        sys.exit(f"error: the ESR-only filter could not be applied ({check['esr_only']}): needs a Phabricator token")
+    in_scope = [str(b["id"]) for b in check.get("bugs", []) if not args.fixed_newer or any(b["filters"])]
+    if args.counts:
+        print(json.dumps({"all": len(check["bugs"]), "fixed_newer": sum(any(b["filters"]) for b in check["bugs"]),
+                          "filters": labels}))
+        return
+
     tree = Tree(trainlib.resolve_repo(args.repo), trainlib.gecko_remote())
     if not args.no_fetch:
         trainlib.fetch_origin(tree.repo, "Landings and churn may be out of date.", remote=tree.remote)
     uplifted = tree.uplifted_bugs(args.channel)
 
-    token = phab_token()
-    check = dashboard_check(args.channel, token)
-    if not args.bugs and check.get("state") != "ok":
-        sys.exit(f"error: {args.channel}.uplift-requested: {check.get('message') or check.get('state')}")
     stack = ({str(b["id"]): b["flags"].get("ai_conflict") for b in check["bugs"]}
              if check.get("state") == "ok" and check.get("ai_conflict") == "ok" else None)
 
     out = {"channel": args.channel, "repo": str(tree.repo),
            "branch_head": tree.git("log", "-1", "--format=%h %cs", tree.ref(args.channel)).strip(),
+           "scope": ("fixed on a newer channel: " + " or ".join(labels)) if args.fixed_newer and not args.bugs else "all pending",
            "bugs": [], "errors": []}
-    for bug in args.bugs or [str(b["id"]) for b in check["bugs"]]:
+    for bug in args.bugs or in_scope:
         try:
             out["bugs"].append(facts(bug, args.channel, args.channel, newer, tree, uplifted))
         except (RuntimeError, KeyError, IndexError) as e:

@@ -63,6 +63,7 @@ const out = {
   key_used: Boolean(key),
   lines: result.lines ?? check.lines(),
   query_url: check.queryUrl,
+  filters: check.filters.map((f) => f.label),
   ...result,
 };
 
