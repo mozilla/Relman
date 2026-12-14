@@ -81,10 +81,22 @@ async function latestNightlyBuilds() {
   return r.aggregations.builds.buckets.map((b) => b.key);
 }
 
+// The latest two Android Nightly builds that have crash reports, newest first.
+// Buildhub does not list Android builds, so they come from Socorro itself; a
+// build nobody has crashed on yet is not there. Facets sort by count, so the
+// whole list is fetched and sorted here.
+async function latestAndroidBuilds(c) {
+  const since = new Date(Date.now() - 3 * 86_400_000).toISOString().slice(0, 10);
+  const r = await getJson(SUPERSEARCH, { params: [["product", "Fenix"], ["release_channel", "nightly"],
+    ["version", `${c.version}.0a1`], ["date", `>=${since}`],
+    ["_results_number", "0"], ["_facets", "build_id"], ["_facets_size", "200"]] });
+  return r.facets.build_id.map((f) => f.term).sort((a, b) => b - a).slice(0, 2);
+}
+
 // One build's crashes: its total and top signatures, each with its share of
 // the build's crashes and the latest bug Socorro knows for it.
-async function nightlyBuild(buildId) {
-  const data = await getJson(SUPERSEARCH, { params: [["product", "Firefox"], ["build_id", buildId],
+async function nightlyBuild(buildId, product) {
+  const data = await getJson(SUPERSEARCH, { params: [["product", product], ["build_id", buildId],
     ["_results_number", "0"], ["_facets", "signature"], ["_facets_size", String(NIGHTLY_BUILD_SIGNATURES)]] });
   const sigs = data.facets.signature ?? [];
   // Only signatures worth a bug are looked up; a failed lookup just leaves out the bug links.
@@ -114,12 +126,14 @@ async function nightlyBuild(buildId) {
 }
 
 // Nightly ships two builds a day: the latest two, one by one, shown above the
-// series-wide numbers from forChannel.
-export async function latestBuilds(c) {
-  const out = { channel: c.key, label: c.label, series: c.version, note: NO_RATE };
+// series-wide numbers from forChannel. `product` is Firefox or Fenix.
+export async function latestBuilds(c, product = "Firefox") {
+  const out = { channel: c.key, label: `${c.label}${product === "Fenix" ? " Android" : ""}`, series: c.version, note: NO_RATE };
   try {
-    const ids = await cache.getOrRun(["nightly-builds", ymd(Date.now())], latestNightlyBuilds, 5 * 60_000);
-    const builds = await Promise.all(ids.map((id) => cache.getOrRun(["nightly-build", id], () => nightlyBuild(id), 5 * 60_000)));
+    const ids = await cache.getOrRun(["nightly-builds", product, ymd(Date.now())],
+      () => (product === "Fenix" ? latestAndroidBuilds(c) : latestNightlyBuilds()), 5 * 60_000);
+    const builds = await Promise.all(ids.map((id) =>
+      cache.getOrRun(["nightly-build", product, id], () => nightlyBuild(id, product), 5 * 60_000)));
     return { ...out, state: "ok", builds };
   } catch (e) {
     if (e instanceof SourceError || e instanceof TypeError) return { ...out, state: "error", message: e.message };

@@ -760,7 +760,7 @@ function renderCrashes(channels, token) {
   h("span", { class: "muted" }, " (current versions)")));
   // [channel, box, loader, renderer]; Nightly gets its latest builds above the series-wide numbers.
   const boxes = channels.flatMap((c) => [
-    ...(c.kind === "nightly" ? [[c, crashstats.latestBuilds, nightlyCrashBlock]] : []),
+    ...(c.kind === "nightly" ? [[c, crashstats.latestBuilds, nightlyCrashBlock], [c, (c) => crashstats.latestBuilds(c, "Fenix"), nightlyCrashBlock]] : []),
     [c, crashstats.forChannel, crashBlock],
   ]).map(([c, load, render]) => {
     const box = h("div", { class: "crash" }, h("p", { class: "muted" }, `${c.label}: queued`));
@@ -782,7 +782,7 @@ function renderCrashes(channels, token) {
 function nightlyCrashBlock(d) {
   const head = h("h4", {}, `${d.label} — latest builds`);
   if (d.state !== "ok") return [head, h("p", { class: "warn-text" }, `Unavailable: ${d.message}`)];
-  if (!d.builds.length) return [head, h("p", { class: "muted" }, "No Nightly builds found for today or yesterday.")];
+  if (!d.builds.length) return [head, h("p", { class: "muted" }, "No Nightly builds found for the last few days.")];
   const cols = d.builds.map((b) => h("div", { class: "crash-product" },
     h("h5", {}, `Build ${b.buildId}`, " ", h("span", { class: "big-inline" }, b.total.toLocaleString()), h("span", { class: "muted small" }, " crashes")),
     b.signatures.length
