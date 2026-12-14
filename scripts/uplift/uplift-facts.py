@@ -24,6 +24,12 @@ Per bug:
                that added the declaration; ESLint's mozilla/valid-lazy fails on these. Read from
                the uplift revisions' diffs when every one was downloaded (source "uplift"), else
                from the pending main commits (source "main"); no clean apply needed
+  build_breaks missing_symbols: each name an added line (C/C++, JS, Rust, Kotlin or Java) uses that a
+               file of its language gained on main since the branch point and the branch's copy lacks,
+               unless more than two branch files of that language have it. signature_mismatches: each
+               compiled-language call whose argument count fits a declaration main changed since the
+               branch point and none of the branch's. Each with the main commit responsible. Same
+               sources as lazy_missing; scripts/uplift/bustage-eval.py measures both
   churn_before main commits to the same files, before the fix, that the branch doesn't have, each
                marked touches_fix_lines when it changed the lines the fix changes
   churn_after  later commits to the same files on main
@@ -62,10 +68,166 @@ PART_RE = re.compile(r"\bPart\s+(\d+)\b", re.IGNORECASE)
 REVERTS_RE = re.compile(r"This reverts commit ([0-9a-f]{7,40})")
 REVISION_RE = re.compile(r"phabricator\.services\.mozilla\.com/(D\d+)")
 FORM_FIELD_RE = re.compile(r"^- \*\*(.+?)\*\*:\s?(.*)$")
+NEW_HUNK_RE = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? ")
 LAZY_USE_RE = re.compile(r"\blazy\.([A-Za-z_$][\w$]*)")
 JS_FILE_RE = re.compile(r"\.(m?js|jsx)$")
+IDENT_RE = re.compile(r"\b[A-Za-z_]\w{3,}\b")
+# A line that defines `{n}` rather than using it. A line with `override` never does: it needs the
+# base declaration (Bug 2095616's gtest overrode a gfxFont method esr153 doesn't have).
+DEFINES = (
+    r"\b(?:function|fn|fun|class|struct|enum|const|let|var|val|def|type)\s+{n}\b"  # keyword declaration
+    # function head: typed parameters, or an empty list and a body (not a wrapped call's first line)
+    r"|^\s*(?:(?:static|async|get|set|pub)\s+)*{n}\s*\((?:[^;]*\)\s*(?:const\s*)?\{{|\s*(?:const\s+)?[\w:<>]+[\s*&]+\w+)"
+    r"|^\s*[\"']?{n}[\"']?\s*:(?!:)"  # object key
+    # C-like typed declaration (`uint32_t n = 0;`, `Foo* n;`); `a && n(` and `a * n(` are expressions
+    r"|\b(?!(?:return|delete|throw|case|goto|else|new|co_return|co_await|await|public|protected|private|"
+    r"virtual|instanceof|typeof|of|in|yield|extends|implements|sizeof|alignof|decltype|using|friend)\b)"
+    r"[A-Za-z_][\w:<>]*"
+    r"(?:\s+[*&]*|[*&]+\s*){n}\s*(?:[=;,)\[{{(]|$)"
+    r"|^\s*[-+]\s*\([^)]*\)\s*{n}\b"  # Objective-C method
+)
+_C_NOISE = r'//.*|/\*.*?(?:\*/|$)|"(?:\\.|[^"\\])*"|^\s*\*(?:\s|/|$).*'  # comments, double-quoted strings
+C_NOISE_RE = re.compile(_C_NOISE)
+# Per language: the files whose added lines are checked, where the names they use are defined, and
+# what to strip before reading names (comments and strings).
+SYMBOL_LANGUAGES = {
+    "c++": (re.compile(r"\.(c|cc|cpp|cxx|h|hh|hpp|mm)$"), ("*.h", "*.hh", "*.hpp"), re.compile(_C_NOISE)),
+    "js": (re.compile(r"\.(m?js|jsx|x?html)$"), ("*.js", "*.mjs", "*.jsx"),
+           re.compile(_C_NOISE + r"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`")),
+    "rust": (re.compile(r"\.rs$"), ("*.rs",), re.compile(_C_NOISE)),
+    # Backticks are Kotlin's quoted names, used for test titles: words, not symbols.
+    "kotlin/java": (re.compile(r"\.(kt|java)$"), ("*.kt", "*.java"), re.compile(_C_NOISE + r"|`[^`]*`")),
+}
+# Files in another language that can define a name a language uses: generated bindings and FFI.
+DEFINED_BY = {
+    "c++": re.compile(r"\.(webidl|idl|rs)$"),
+    "js": re.compile(r"\.(webidl|idl|h|hh|hpp|c|cc|cpp|cxx|mm)$"),
+    "rust": re.compile(r"\.(h|hh|hpp)$"),
+    "kotlin/java": None,
+}
 TRAILER_RE = re.compile(r"\s+(r|a|sr)=\S.*$")
+
+
+COMPILED = ("c++", "rust", "kotlin/java")
+# Which languages' declarations a call can reach: C++ and Rust through FFI, each only its own otherwise.
+CAN_CALL = {"c++": {"c++", "rust"}, "rust": {"rust", "c++"}, "kotlin/java": {"kotlin/java"}}
+CALL_RE = re.compile(r"(\.|->)?\s*\b([A-Za-z_]\w{3,})\s*(?:::<[^()]*>)?\s*\(")
+OWNER_RE = re.compile(r"^\s*(?:(?:public|private|internal|abstract|open|final|data|template\s*<[^>]*>)\s+)*"
+                      r"(?:class|struct|interface|object)\s+(?:[A-Z_]+\s+)*(\w+)"
+                      r"|^\s*impl\b(?:<[^>]*>)?\s+(?:[\w:]+(?:<[^>]*>)?\s+for\s+)?(\w+)", re.M)
+CTOR_RE = re.compile(r"\b(?:new\s+([A-Za-z_]\w{3,})|Make(?:RefPtr|Unique|AndAddRef)\s*<\s*([A-Za-z_]\w{3,})\s*>)\s*\(")
+# `&` ends an expression (`a && Foo(`, `a & Foo(`) only when it isn't glued to a type (`auto& Foo(`).
+NOT_DECL = re.compile(r"(?:\breturn|\bnew|\belse|\bcase|\bthrow|\bdelete|\bawait|[=(,!|?:+\-/%.{;]"
+                      r"|(?<![\w>*&\]])&|\s&&|->)\s*$")
+# "type name [= default]"; Java annotations, arrays and varargs included.
+CPP_PARAM = re.compile(r"^(?:@\w+\s+)*(?:[\w:]+(?:<.*>)?(?:\[\])*(?:\.\.\.)?[\s*&]+)+[*&\s]*\w+(?:\[\w*\])?(?:\s*=.*)?$")
+
+
+def parens(text: str, i: int) -> tuple[str, int] | None:
+    """The text inside the parenthesis opening at i, and the index after it closes."""
+    depth = 0
+    for j in range(i, len(text)):
+        depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(text[j], 0)
+        if depth == 0:
+            return text[i + 1:j], j + 1
+    return None
+
+
+def top_level(args: str, angles: bool = False) -> list[str]:
+    """Comma-separated pieces of an argument or parameter list, ignoring nested brackets; `<>` count
+    only in parameter lists, where they are template brackets, not comparisons."""
+    opens, closes = "([{<" if angles else "([{", ")]}>" if angles else ")]}"
+    parts, depth, cur = [], 0, ""
+    for c in args:
+        if c in opens:
+            depth += 1
+        elif c in closes and depth:
+            depth -= 1
+        if c == "," and depth == 0:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += c
+    return [x.strip() for x in parts + [cur] if x.strip()]
+
+
+def arg_count(args: str) -> int:
+    """Arguments in a call's argument text. Explicit template arguments (`make_pair<int, int>(...)`,
+    followed by `(`, `{` or `::`) are dropped first: their commas aren't argument separators, while
+    `a < b, p->c` is two arguments."""
+    while (bare := re.sub(r"\b(\w+)\s*<[^<>()]*>(?=\s*(?:[({]|::))", r"\1", args)) != args:
+        args = bare
+    return len(top_level(args))
+
+
+def call_sites(text: str) -> list[tuple[str, int, bool]]:
+    """(callee, argument count, called on an object) for each call; constructors by their class. A
+    Rust method called as x.name(...) doesn't pass self, and decl_arities leaves self out, so the
+    counts compare."""
+    out = []
+    for m in CTOR_RE.finditer(text):
+        got = parens(text, m.end() - 1)
+        if got:
+            out.append((m.group(1) or m.group(2), arg_count(got[0]), False))
+    for m in CALL_RE.finditer(text):
+        got = parens(text, m.end() - 1)
+        if got:
+            out.append((m.group(2), arg_count(got[0]), bool(m.group(1))))
+    return out
+
+
+def decl_at(text: str, start: int, name: str, lang: str) -> tuple[int, float, int] | None:
+    """If `name` at `start` begins a declaration: (fewest, most) arguments it takes, and where its
+    parameter list ends."""
+    before = text[text.rfind("\n", 0, start) + 1:start]
+    m = re.compile(r"\s*(?:<[^()]*>)?\s*\(").match(text, start + len(name))
+    got = m and parens(text, m.end() - 1)
+    if not got:
+        return None
+    params = top_level(got[0], angles=True)
+    if lang == "rust":
+        if not re.search(r"\bfn\s+$", before):
+            return None
+        params = [x for x in params if not re.fullmatch(r"&?\s*(?:'\w+\s+)?(?:mut\s+)?self(?:\s*:.*)?", x)]
+        if not all(":" in x for x in params):
+            return None
+    elif lang == "kotlin/java" and re.search(r"\bfun\s+(?:<[^>]*>\s*)?(?:[\w.]+\.)?$", before):
+        if not all(":" in x for x in params):
+            return None
+    else:  # C++ or Java: "type name [= default]" each, and not a call's context
+        if NOT_DECL.search(before) or not params and not re.search(r"\w[\w:<>*&\s]*\s+[*&~]*$", before):
+            return None
+        if params == ["void"]:
+            params = []
+        if not all(CPP_PARAM.match(x) or x == "..." for x in params):
+            return None
+    lo = sum(1 for x in params if x != "..." and not re.search(r"[^=!<>]=[^=]", x))
+    return lo, float("inf") if "..." in params else len(params), got[1]
+
+
+def decl_lines(text: str, name: str, lang: str) -> list[tuple[int, int]]:
+    """The first and last line of each declaration of `name` in the text."""
+    return [(text.count("\n", 0, m.start()) + 1, text.count("\n", 0, got[2]) + 1)
+            for m in re.finditer(rf"\b{re.escape(name)}\b", text) if (got := decl_at(text, m.start(), name, lang))]
+
+
+def decl_arities(text: str, name: str, lang: str, owners: set[str] | None = None) -> list[tuple[int, float]]:
+    """(fewest, most) arguments each declaration of `name` in the text accepts; with owners, only
+    those inside a class, struct or impl so named: the innermost one whose braces contain it, so a
+    nested class or a forward declaration above it doesn't count."""
+    spans = []
+    for m in OWNER_RE.finditer(text) if owners is not None else ():
+        brace = text.find("{", m.end())
+        if brace != -1 and ";" not in text[m.end():brace] and (body := parens(text, brace)):
+            spans.append((brace, body[1], m.group(1) or m.group(2)))
+    out = []
+    for m in re.finditer(rf"\b{re.escape(name)}\b", text):
+        got = decl_at(text, m.start(), name, lang)
+        if got and (owners is None or min((x for x in spans if x[0] < m.start() < x[1]),
+                                          key=lambda x: x[1] - x[0], default=(0, 0, None))[2] in owners):
+            out.append(got[:2])
+    return out
 
 
 def bugs_of(subject: str) -> list[str]:
@@ -180,6 +342,9 @@ def dashboard_check(channel: str, token: str | None) -> dict:
 class Tree:
     def __init__(self, repo: Path, remote: str):
         self.repo, self.remote = repo, remote
+        self._gained: dict[tuple[str, str], dict[str, set[str]]] = {}
+        self._changed: dict[tuple[str, str], dict[str, list[tuple[int, int]]]] = {}
+        self._main_texts: dict[str, dict[str, str | None]] = {}
 
     def git(self, *args: str) -> str:
         return trainlib.git(self.repo, *args)
@@ -284,6 +449,257 @@ class Tree:
                                                     "bugs": bugs_of(first[1])} if first else None})
         return missing
 
+    def build_breaks(self, patches: list[str], branch: str) -> dict:
+        return {"missing_symbols": self.missing_symbols(patches, branch),
+                "signature_mismatches": self.signature_mismatches(patches, branch)}
+
+    def missing_symbols(self, patches: list[str], branch: str) -> list[dict]:
+        """Names the patches' added lines use that a file of the same language gained on main since the
+        branch point and the branch's copy of that file lacks, unless more than two of the branch's
+        files of that language have the name. Purely mechanical, so a patch that can't build gets the
+        same answer on every run.
+
+        A tree-wide name grep is fooled by a same-named member elsewhere: Bug 2095616's esr153 gtest
+        overrode gfxFont::InitMetricsFromPlatform from Bug 2068976, and esr153 has a method of that
+        name only in gfxMacFont.h. Names already in the branch's copies of the touched files are
+        taken as local, which keeps out a new test's locals that happen to match something on main.
+        Works on patch text, so it runs when `apply` conflicts.
+        """
+        # Code the patches add in another language that can define a name for this one (WebIDL and IDL
+        # bindings, the C++ behind a JS call, Rust behind C++): a name defined there is theirs. A docs
+        # line or a comment naming it is not.
+        all_added: dict[str, set[str]] = {}
+        for patch in patches:
+            path = None
+            for line in patch.splitlines():
+                if line.startswith("+++ "):
+                    path = line[6:] if line.startswith("+++ b/") else None
+                elif path and line.startswith("+"):
+                    all_added.setdefault(path, set()).update(IDENT_RE.findall(C_NOISE_RE.sub(" ", line[1:])))
+        result = []
+        for lang, (files_re, globs, noise_re) in SYMBOL_LANGUAGES.items():
+            defined_by = DEFINED_BY[lang]
+            elsewhere = set().union(*(ids for f, ids in all_added.items() if defined_by and defined_by.search(f)))
+            used: set[str] = set()
+            own: dict[str, set[str]] = {}
+            added: list[str] = []
+            for patch in patches:
+                path = None
+                for line in patch.splitlines():
+                    if line.startswith("+++ "):
+                        path = line[6:] if line.startswith("+++ b/") else None
+                        if path:
+                            own.setdefault(path, set())
+                    elif path and line.startswith("+") and files_re.search(path):
+                        ids = set(IDENT_RE.findall(noise_re.sub(" ", line[1:])))
+                        added.append(line[1:])
+                        used |= ids
+                        own[path] |= ids
+            if not used:
+                continue
+            known = set().union(*(IDENT_RE.findall(t) for t in self.blobs(self.ref(branch), sorted(own)).values() if t))
+            candidates = used - known
+            if not candidates:
+                continue
+            hits = {f: (ids & candidates) - own.get(f, set()) for f, ids in self.gained(branch, lang).items()}
+            hits = {f: ids for f, ids in hits.items() if ids}
+            copies = self.blobs(self.ref(branch), sorted(hits))
+            missing: dict[str, list[str]] = {}
+            for f, ids in hits.items():
+                for name in ids - (set(IDENT_RE.findall(copies[f])) if copies[f] is not None else set()):
+                    missing.setdefault(name, []).append(f)
+            if not missing:
+                continue
+            # More than two branch files with the name: a common name, not a missing one. One or two is
+            # the gfxMacFont.h case above: reported, with where the branch has it.
+            rc, out, _ = trainlib.git_rc(self.repo, "grep", "-I", "-o", "-w", "-F",
+                                         *(a for n in sorted(missing) for a in ("-e", n)),
+                                         self.ref(branch), "--", *globs)
+            where: dict[str, set[str]] = {}
+            for line in out.splitlines() if rc == 0 else []:
+                parts = line.split(":", 1)[-1].rsplit(":", 1)
+                if len(parts) == 2:
+                    where.setdefault(parts[1], set()).add(parts[0])
+            for name, defined in sorted(missing.items()):
+                if len(where.get(name, ())) > 2:
+                    continue
+                # Moved on main (the diff has no rename detection): the branch has it at the old path.
+                if {Path(f).name for f in defined} & {Path(f).name for f in where.get(name, ())}:
+                    continue
+                if name in elsewhere or any(re.search(DEFINES.format(n=re.escape(name)), line)
+                                            and not re.search(r"\boverride\b", line) for line in added):
+                    continue
+                rc, out, _ = trainlib.git_rc(self.repo, "log", "--reverse", "--format=%h%x1f%s", "-S", name,
+                                             f"{self.ref(branch)}..{self.ref('main')}", "--", defined[0])
+                first = out.splitlines()[0].split("\x1f") if rc == 0 and out.strip() else None
+                result.append({"language": lang, "name": name,
+                               "used_in": sorted(f for f, ids in own.items() if name in ids),
+                               "defined_on_main_in": defined, "elsewhere_on_branch": sorted(where.get(name, ())),
+                               "added_on_main_by": {"sha": first[0], "subject": first[1],
+                                                    "bugs": bugs_of(first[1])} if first else None})
+        return result
+
+    def gained(self, branch: str, lang: str) -> dict[str, set[str]]:
+        """Per file of the language, the names on lines main added since the branch point."""
+        key = (branch, lang)
+        if key not in self._gained:
+            _, globs, noise_re = SYMBOL_LANGUAGES[lang]
+            gained: dict[str, set[str]] = {}
+            changed: dict[str, list[tuple[int, int]]] = {}
+            path = None
+            # Streamed: on esr115 the diff is hundreds of MB. errors="replace": the tree has Latin-1
+            # sources, which trainlib.git's strict decode rejects.
+            proc = subprocess.Popen(["git", "-C", str(self.repo), "diff", "-U0", "--no-color", "--no-renames",
+                                     f"{self.ref(branch)}...{self.ref('main')}", "--", *globs],
+                                    stdout=subprocess.PIPE, text=True, errors="replace")
+            for line in proc.stdout:
+                line = line.rstrip("\n")
+                if line.startswith("+++ "):
+                    path = line[6:] if line.startswith("+++ b/") else None
+                elif path and line.startswith("@@"):
+                    m = NEW_HUNK_RE.match(line)
+                    start, count = int(m.group(1)), int(m.group(2) or 1)
+                    changed.setdefault(path, []).append((start, start + max(count, 1) - 1))
+                elif path and line.startswith("+"):
+                    gained.setdefault(path, set()).update(IDENT_RE.findall(noise_re.sub(" ", line[1:])))
+            if proc.wait():
+                raise RuntimeError(f"git diff {self.ref(branch)}...{self.ref('main')} failed")
+            self._gained[key] = gained
+            self._changed[key] = changed
+        return self._gained[key]
+
+    def signature_mismatches(self, patches: list[str], branch: str) -> list[dict]:
+        """Calls in the patches' added compiled-language lines whose argument count fits a declaration
+        main changed since the branch point and none of the branch's declarations of that name.
+
+        Bug 2095616's esr153 gtest called gfxFontconfigFontEntry(name, pattern), the constructor
+        Bug 2064703 left on main; esr153's still takes a third argument, aIgnoreFcCharmap. Declarations
+        are read only in files main changed lines naming the callee, in both copies, so an unrelated
+        overload elsewhere doesn't count. C++ callers also see Rust declarations (FFI). Purely
+        mechanical, like missing_symbols.
+        """
+        calls: dict[str, list[tuple[int, str, bool, str]]] = {}
+        names_in: dict[str, set[str]] = {}
+        added_text: dict[str, str] = {}
+        old_ranges: dict[str, list[tuple[int, int]]] = {}
+        for patch in patches:
+            path, lines = None, []
+            for line in patch.splitlines() + ["+++ end"]:
+                if path and line.startswith("@@"):
+                    m = HUNK_RE.match(line)
+                    start, count = int(m.group(1)), int(m.group(2) or 1)
+                    old_ranges.setdefault(path, []).append((start, start + max(count, 1) - 1))
+                    if lines and lines[-1] != "\0":
+                        lines.append("\0")
+                elif line.startswith("+++ "):
+                    if path:
+                        added_text[path] = added_text.get(path, "") + "\n".join(x for x in lines if x != "\0") + "\n"
+                    lang = next((k for k in COMPILED if path and SYMBOL_LANGUAGES[k][0].search(path)), None)
+                    if lang:
+                        text = "\n".join(SYMBOL_LANGUAGES[lang][2].sub(" ", x) for x in lines)
+                        names_in.setdefault(path, set()).update(IDENT_RE.findall(text))
+                        # Each run of consecutive added lines on its own: a call that continues into
+                        # context lines doesn't close in its run, and is skipped rather than closed by
+                        # a parenthesis from another hunk.
+                        for run in text.split("\0"):
+                            for name, n, method in call_sites(run):
+                                calls.setdefault(name, []).append((n, path, method, lang))
+                    path, lines = (line[6:] if line.startswith("+++ b/") else None), []
+                elif path and line.startswith("+"):
+                    lines.append(line[1:])
+                elif path and lines and lines[-1] != "\0":
+                    lines.append("\0")
+        if not calls:
+            return []
+        # Where main changed a declaration of a called name: a declaration whose span overlaps a
+        # changed line. The name's own line is often unchanged (only a parameter line was). Only the
+        # changed files that name a callee are read: all of them is ~470 MB on esr115.
+        callee_re = re.compile(rf"\b({'|'.join(sorted(map(re.escape, calls)))})\s*(?:<[^()]*>)?\s*\(")
+        rc, out, _ = trainlib.git_rc(self.repo, "grep", "-I", "-l", "-w", "-F",
+                                     *(a for n in sorted(calls) for a in ("-e", n)), self.ref("main"), "--",
+                                     *(g for lang in COMPILED for g in SYMBOL_LANGUAGES[lang][1]))
+        naming = {line.split(":", 1)[1] for line in out.splitlines()} if rc == 0 else set()
+        homes: dict[str, dict[str, str]] = {}
+        for lang in COMPILED:
+            self.gained(branch, lang)
+            changed = {f: r for f, r in self._changed[(branch, lang)].items() if f in naming}
+            texts = self._main_texts.setdefault(lang, {})
+            texts |= self.blobs(self.ref("main"), sorted(set(changed) - set(texts)))
+            for f, ranges in changed.items():
+                text = texts.get(f)
+                if not text:
+                    continue
+                for m in callee_re.finditer(text):
+                    got = decl_at(text, m.start(1), m.group(1), lang)
+                    if not got:
+                        continue
+                    first, last = text.count("\n", 0, m.start()) + 1, text.count("\n", 0, got[2]) + 1
+                    if any(a <= last and first <= b for a, b in ranges):
+                        homes.setdefault(m.group(1), {})[f] = lang
+        old = self.blobs(self.ref(branch), sorted({f for h in homes.values() for f in h}))
+        result = []
+        for name, hs in sorted(homes.items()):
+            if len(hs) > 2:  # a common name: which declaration a call means is unknowable here
+                continue
+            # The patch changes or adds a declaration of it itself: an uplift carrying its own
+            # signature change calls the new signature, which it brings along.
+            if any(decl_arities(added_text.get(f, ""), name, lang) or
+                   any(a <= last and first <= b for first, last in decl_lines(old[f] or "", name, lang)
+                       for a, b in old_ranges.get(f, ())) for f, lang in hs.items()):
+                continue
+            new = {f: self._main_texts[lang][f] for f, lang in hs.items()}
+            for n, used_in, method, caller in calls[name]:
+                # A call on an object counts only declarations in a class its file names; anything
+                # else is some other class's method of the same name. And only languages the caller
+                # can call into.
+                owners = names_in[used_in] if method else None
+                seen = {f: lang for f, lang in hs.items() if lang in CAN_CALL[caller]}
+                on_branch = sorted({a for f, lang in seen.items() if old[f]
+                                    for a in decl_arities(old[f], name, lang, owners)})
+                on_main = sorted({a for f, lang in seen.items() for a in decl_arities(new[f], name, lang, owners)})
+                if not on_branch or not on_main or on_branch == on_main:
+                    continue
+                if any(lo <= n <= hi for lo, hi in on_main) and not any(lo <= n <= hi for lo, hi in on_branch):
+                    result.append({"name": name, "arguments": n, "used_in": used_in, "declared_in": sorted(seen),
+                                   "branch_takes": on_branch, "main_takes": on_main,
+                                   "changed_on_main_by": self.first_change(branch, name, seen)})
+                    break
+        return result
+
+    def first_change(self, branch: str, name: str, homes: dict[str, str]) -> dict | None:
+        """The first main commit after the branch point where `name`'s declarations take other counts."""
+        for f, lang in sorted(homes.items()):
+            shas = self.git("log", "--reverse", "--format=%h", f"{self.ref(branch)}..{self.ref('main')}", "--", f).split()
+            base = self.blobs(self.ref(branch), [f])[f]
+            before = sorted(set(decl_arities(base, name, lang))) if base else []
+            texts = self.blobs("", [f"{sha}:{f}" for sha in shas])
+            for sha in shas:
+                text = texts[f"{sha}:{f}"]
+                if text and sorted(set(decl_arities(text, name, lang))) != before:
+                    subject = self.git("log", "-1", "--format=%s", sha).strip()
+                    return {"sha": sha, "subject": subject, "bugs": bugs_of(subject)}
+        return None
+
+    def blobs(self, ref: str, paths: list[str]) -> dict[str, str | None]:
+        """Each path's text at ref (None where it doesn't exist), from one `git cat-file --batch`. An
+        empty ref takes each path as a full `<rev>:<path>` spec."""
+        specs = [f"{ref}:{p}" if ref else p for p in paths]
+        out = subprocess.run(["git", "-C", str(self.repo), "cat-file", "--batch"], check=True, capture_output=True,
+                             input="".join(f"{x}\n" for x in specs).encode()).stdout
+        texts, pos = {}, 0
+        for p in paths:
+            end = out.index(b"\n", pos)
+            head = out[pos:end].split()
+            if len(head) == 3:  # "<sha> <type> <size>", then the content
+                size = int(head[2])
+                body = out[end + 1:end + 1 + size]
+                texts[p] = body.decode(errors="replace") if head[1] == b"blob" else None
+                pos = end + 1 + size + 1
+            else:  # "<object> missing"
+                texts[p] = None
+                pos = end + 1
+        return texts
+
     def touching_fix_lines(self, sha: str, since: str) -> set[str]:
         """Commits in since..sha^ that changed the lines `sha` changes, hunk by hunk (`git log -L`)."""
         hits, path = set(), None
@@ -363,6 +779,7 @@ def facts(bug: str, channel: str, branch: str, newer: list[str], tree: Tree, upl
         churn_after = [c for c in tree.log(f"{pending[-1]['sha']}..{tree.ref('main')}", "--", *files)
                        if c["sha"] not in own]
 
+    patches = [tree.git("show", "--format=", c["sha"]) for c in pending]
     after_cut = tree.bugs_in([str(b) for b in info["depends_on"]], f"{branch_ref}..{main_ref}")
 
     def status(b):
@@ -389,8 +806,8 @@ def facts(bug: str, channel: str, branch: str, newer: list[str], tree: Tree, upl
         "pending": pending,
         "apply": tree.apply([c["sha"] for c in pending], branch) if pending else None,
         # Replaced in main() from the uplift revisions' own diffs once they are downloaded.
-        "lazy_missing": ({"source": "main", "missing": tree.lazy_missing(
-            [tree.git("show", "--format=", c["sha"]) for c in pending], branch)} if pending else None),
+        "lazy_missing": ({"source": "main", "missing": tree.lazy_missing(patches, branch)} if pending else None),
+        "build_breaks": None,  # filled in by main(), once the uplift diffs are or aren't downloaded
         "churn_before": churn_before,
         "churn_after": churn_after,
     }
@@ -451,6 +868,10 @@ def main():
         if atts and all(e.get("diff_file") for e in atts):
             patches = [Path(e["diff_file"]).read_text() for e in atts]
             b["lazy_missing"] = {"source": "uplift", "missing": tree.lazy_missing(patches, args.channel)}
+            b["build_breaks"] = {"source": "uplift", **tree.build_breaks(patches, args.channel)}
+        elif b["pending"]:
+            patches = [tree.git("show", "--format=", c["sha"]) for c in b["pending"]]
+            b["build_breaks"] = {"source": "main", **tree.build_breaks(patches, args.channel)}
     json.dump(out, sys.stdout, indent=1)
     print()
 

@@ -222,21 +222,13 @@ only the options that apply:
 
 ### Stage a backout
 
-1. **Where.** Check the checkout's state:
+1. **Where.** Always a new worktree off the branch, whatever state the
+   checkout is in: a release branch is never worked on in the main clone.
+   The user's choice of this action is the go-ahead to create it:
    ```sh
-   git -C $REPO branch --show-current
-   git -C $REPO status --porcelain --untracked-files=no
-   git -C $REPO rev-list --count HEAD..<remote>/<branch>
+   git -C $REPO worktree add -b <bug>-<branch> ~/tmp/<bug>-<branch> <remote>/<branch>
    ```
-   Revert in place only when all of these hold: the current branch is
-   `<branch>`, there are no tracked changes, and it is level with
-   `<remote>/<branch>` (count 0, and it contains the culprit). Otherwise
-   don't switch, stash or pull. Tell the user what's in the way, and offer a
-   separate worktree that leaves their work alone:
-   ```sh
-   git -C $REPO worktree add ~/tmp/backout-<branch> -b backout-<branch>-<bug> <remote>/<branch>
-   ```
-   Ask before creating it.
+   If `~/tmp/<bug>-<branch>` already exists from an earlier step, use it.
 2. **Revert.** Use one revert commit per culprit commit, newest first:
    ```sh
    git -C <dir> revert --no-commit <sha>

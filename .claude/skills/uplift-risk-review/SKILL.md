@@ -88,6 +88,10 @@ Each bug's record, and what to do with it:
     needed. Either way, steps 3 and 4 judge the resolution, never the main
     commit: a missing dependency or a conflict in `apply` may be what it
     resolved. Check that it does what main does on the branch's code shape.
+    The rest of the revision is main's code as written, unchanged by the AI:
+    check it the same way, with *Applying is not compiling* over every added
+    line, new tests included, not just the resolved hunks. Bug 2095616's AI
+    resolution was right; its new gtest, main's, didn't compile on esr153.
     `kind` null (`status: none`): no AI change.
   - `ai_change` "not visible to this token": the token read Phabricator but
     can't see this revision. Use the landed commits instead: the `pending`
@@ -164,6 +168,11 @@ Release). Missing with no reason given → flag it.
     `.cpp`. Rust: `fn <name>\b`. Kotlin: `fun <name>\b|(val|var) <name>\b`.
     Java: `[A-Za-z0-9_>] <name>\(`.
 
+  A same-named member of another class is not the definition: for an
+  `override`, check the base class. esr153 has `InitMetricsFromPlatform` only
+  in `gfxMacFont.h`, so a name grep passed Bug 2095616's gtest, which
+  overrode it from `gfxFont`.
+
   `<scope>` is what the changed file can see, not its own path: the
   definition is often in a file the patch doesn't touch.
   - C++: the headers it includes and their `.cpp` files. Rust: its crate. A
@@ -194,6 +203,28 @@ Release). Missing with no reason given → flag it.
   just the one key line, not that bug. Bug 2089082 on release used
   `lazy.A2UI`, whose key came from 2088273, which wasn't uplifted. Null when
   nothing is pending.
+- **`build_breaks`: the patch won't build or run on the branch.** Found
+  mechanically, the same way on every run, so the report must say the same
+  thing every time:
+  - `missing_symbols`: a name an added line uses (C/C++, JS, Rust, Kotlin or
+    Java) that `defined_on_main_in` gained on main since the branch point and
+    the branch's copies lack. `elsewhere_on_branch` lists the (at most two)
+    other branch files with the name: a same-named member, not the
+    definition. `added_on_main_by` is the bug that added it.
+  - `signature_mismatches`: a call (C/C++, Rust, Kotlin or Java) whose
+    `arguments` count fits a declaration main changed since the branch point
+    (`main_takes`) and none on the branch (`branch_takes`).
+    `changed_on_main_by` is the bug that changed it.
+
+  Each entry means the patch won't build, or for JS won't run, as posted.
+  Rate it **high**, lead its **Why** with "won't build: `<name>` (Bug
+  `<N>`)", or "fails at runtime: ..." for a JS entry, and treat that bug as
+  a dependency in step 4. The only way to set an entry aside is to show the
+  patch defines the name itself, or calls something else of that name, and
+  say which in the line under the table. Neither
+  check sees a missing include, a default argument used differently, or a
+  change in behaviour, so *Applying is not compiling* above still applies.
+  Null when nothing is pending.
 - **Compiling is not behaving the same.** When the patch filters, validates,
   sanitizes or parses data that code it doesn't touch produces (an
   allow-list, a schema, a `JSON.parse`, a new required field), grep where
