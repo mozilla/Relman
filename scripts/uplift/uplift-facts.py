@@ -11,7 +11,8 @@ Per bug:
                revision, the main revision it was made from and its ai_change (an AI merge conflict
                resolution and whether it is approved); with --diffs DIR, the revision's raw diff
                (and for an AI resolution the diffs before and after it) written there, and any
-               download that failed in read_errors;
+               download that failed in read_errors; stack_below, the open revisions under it in its
+               stack, nearest first (Lando lands them with it), their diffs written there too;
                ai_pending_in_stack, the revisions awaiting AI conflict approval in its own revisions
                or below them in the stack. Phabricator is read with $PHABRICATOR_API_TOKEN or the
                ~/.arcrc token. The latest uplift form, parsed
@@ -23,13 +24,15 @@ Per bug:
                patch declares (no getter key, defineLazyGetter or assignment), with the main commit
                that added the declaration; ESLint's mozilla/valid-lazy fails on these. Read from
                the uplift revisions' diffs when every one was downloaded (source "uplift"), else
-               from the pending main commits (source "main"); no clean apply needed
+               from the pending main commits (source "main"); no clean apply needed. What the
+               stack_below revisions add counts as on the branch
   build_breaks missing_symbols: each name an added line (C/C++, JS, Rust, Kotlin or Java) uses that a
                file of its language gained on main since the branch point and the branch's copy lacks,
                unless more than two branch files of that language have it. signature_mismatches: each
                compiled-language call whose argument count fits a declaration main changed since the
                branch point and none of the branch's. Each with the main commit responsible. Same
-               sources as lazy_missing; scripts/uplift/bustage-eval.py measures both
+               sources as lazy_missing, and the same for stack_below; scripts/uplift/bustage-eval.py
+               measures both
   churn_before main commits to the same files, before the fix, that the branch doesn't have, each
                marked touches_fix_lines when it changed the lines the fix changes
   churn_after  later commits to the same files on main
@@ -213,6 +216,35 @@ def decl_at(text: str, start: int, name: str, lang: str) -> tuple[int, float, in
     return lo, float("inf") if "..." in params else len(params), got[1]
 
 
+def hunks_of(patch: str) -> dict[str, list[list]]:
+    """Per file, each hunk's last line in the file before the patch, the lines it adds on net, the lines
+    it changes rather than shows as context (a removed line n is (n, n), lines added between n - 1 and n
+    are (n, n - 1), which overlaps a range only from inside it) and the text of the lines it adds."""
+    out: dict[str, list[list]] = {}
+    path, n = None, 0
+    for line in patch.splitlines():
+        if line.startswith("diff "):
+            path = None
+        elif line.startswith("+++ "):
+            path = line[6:] if line.startswith("+++ b/") else None
+        elif path and (h := HUNK_RE.match(line)):
+            start, count = int(h.group(1)), int(h.group(2) or 1)
+            out.setdefault(path, []).append([start + max(count, 1) - 1, 0, [], []])
+            n = start if count else start + 1  # the next line of the file before the patch
+        elif path and line[:1] in ("+", "-", " ") and out.get(path):
+            hunk = out[path][-1]
+            if line[0] == "+":
+                hunk[1] += 1
+                hunk[2].append((n, n - 1))
+                hunk[3].append(line[1:])
+                continue
+            if line[0] == "-":
+                hunk[1] -= 1
+                hunk[2].append((n, n))
+            n += 1
+    return out
+
+
 def decl_lines(text: str, name: str, lang: str) -> list[tuple[int, int]]:
     """The first and last line of each declaration of `name` in the text."""
     return [(text.count("\n", 0, m.start()) + 1, text.count("\n", 0, got[2]) + 1)
@@ -300,16 +332,15 @@ def read_revisions(entries: list[dict], token: str, diffs: Path | None) -> None:
     an AI merge-conflict resolution the diff it started from and the one it wrote. Private revisions
     read fine with the user's token, where the moz MCP says "not found"."""
     ids = sorted({int(e["revision"][1:]) for e in entries})
-    rows = {}
-    for i in range(0, len(ids), 100):  # Conduit's page size limit
-        rows |= {f"D{r['id']}": r["fields"] for r in conduit(
-            "differential.revision.search", {"constraints": {"ids": ids[i:i + 100]}, "limit": 100}, token)["data"]}
+    rows = {f"D{r['id']}": r for r in revisions_by("ids", ids, token)}
     for e in entries:
-        f = rows.get(e["revision"])
-        if f is None:
+        row = rows.get(e["revision"])
+        if row is None:
             e["ai_change"] = "not visible to this token"
             continue
+        f = row["fields"]
         ai = f.get("aiChange")
+        e["phid"] = row["phid"]
         e["ai_change"] = ai
         e["diff_id"] = int(f["diffID"])  # a string here, while aiChange's ids are numbers
         e["created"] = f["dateCreated"]
@@ -318,15 +349,80 @@ def read_revisions(entries: list[dict], token: str, diffs: Path | None) -> None:
             if ai and ai.get("kind") == "merge-conflict":
                 wanted |= {"base_diff_file": ai.get("baseDiffID"), "ai_diff_file": ai.get("changeDiffID")}
             for field, diff_id in wanted.items():
-                if not diff_id:
-                    continue
-                path = diffs / f"{e['revision']}-{diff_id}.diff"
-                try:
-                    if not path.exists():
-                        path.write_text(conduit("differential.getrawdiff", {"diffID": diff_id}, token))
-                    e[field] = str(path)
-                except (OSError, RuntimeError) as err:
-                    e.setdefault("read_errors", []).append(f"{field}: {err}")
+                if diff_id:
+                    fetch_diff(e, field, diff_id, diffs, token)
+
+
+def revisions_by(key: str, values: list, token: str) -> list[dict]:
+    rows = []
+    for i in range(0, len(values), 100):  # Conduit's page size limit
+        rows += conduit("differential.revision.search",
+                        {"constraints": {key: values[i:i + 100]}, "limit": 100}, token)["data"]
+    return rows
+
+
+def fetch_diff(e: dict, field: str, diff_id: int, diffs: Path, token: str) -> None:
+    path = diffs / f"{e['revision']}-{diff_id}.diff"
+    try:
+        if not path.exists():
+            path.write_text(conduit("differential.getrawdiff", {"diffID": diff_id}, token))
+        e[field] = str(path)
+    except (OSError, RuntimeError) as err:
+        e.setdefault("read_errors", []).append(f"{field}: {err}")
+
+
+OPEN = ("needs-review", "accepted", "needs-revision")  # as the dashboard's phabricator.js
+
+
+def read_stacks(entries: list[dict], token: str, diffs: Path | None) -> None:
+    """Adds stack_below to each entry: the open revisions under it in its stack, nearest first, each
+    with its bug, its diff_id and, with diffs, its diff_file. Lando lands a stack together, so what
+    they add is on the branch when this one lands: Bug 2082239's esr153 uplift used GalliumSoftpipe,
+    which Bug 2103250's revision under it adds. A landed or abandoned revision ends the walk."""
+    revs: dict[str, dict] = {}
+    parents: dict[str, list[str]] = {}
+    frontier = sorted({e["phid"] for e in entries if e.get("phid")})
+    walked = set(frontier)
+    while frontier:
+        edges = []
+        for i in range(0, len(frontier), 100):
+            params = {"sourcePHIDs": frontier[i:i + 100], "types": ["revision.parent"], "limit": 100}
+            while True:  # a page holds 100 edges, and a revision can have several parents
+                page = conduit("edge.search", params, token)
+                edges += page["data"]
+                if not (after := (page.get("cursor") or {}).get("after")):
+                    break
+                params["after"] = after
+        for edge in edges:
+            parents.setdefault(edge["sourcePHID"], []).append(edge["destinationPHID"])
+        found = {edge["destinationPHID"] for edge in edges}
+        # A parent can be another bug's flagged revision: walked already, but not fetched here.
+        if unfetched := sorted(found - set(revs)):
+            revs |= {r["phid"]: r for r in revisions_by("phids", unfetched, token)}
+        frontier = sorted(p for p in found - walked if p in revs and revs[p]["fields"]["status"]["value"] in OPEN)
+        walked |= set(frontier)
+    for e in entries:
+        if not e.get("phid"):
+            continue
+        below, done, todo = [], set(), list(parents.get(e["phid"], []))
+        while todo:
+            phid = todo.pop(0)
+            if phid in done:
+                continue
+            done.add(phid)
+            r = revs.get(phid)
+            if r is None:
+                below.append({"revision": phid, "error": "not visible to this token"})
+                continue
+            if r["fields"]["status"]["value"] not in OPEN:
+                continue
+            item = {"revision": f"D{r['id']}", "bug": r["fields"].get("bugzilla.bug-id"),
+                    "diff_id": int(r["fields"]["diffID"])}
+            if diffs:
+                fetch_diff(item, "diff_file", item["diff_id"], diffs, token)
+            below.append(item)
+            todo += parents.get(phid, [])
+        e["stack_below"] = below
 
 
 TRY = "https://treeherder.mozilla.org/api/project/try"
@@ -500,8 +596,9 @@ class Tree:
             head = self.git("commit-tree", out.splitlines()[0], "-p", head, "-m", "uplift check").strip()
         return {"clean": True}
 
-    def lazy_missing(self, patches: list[str], branch: str) -> list[dict]:
-        """`lazy.<name>` uses the patches add that neither they nor the branch's file declare.
+    def lazy_missing(self, patches: list[str], branch: str, below: list[str] = ()) -> list[dict]:
+        """`lazy.<name>` uses the patches add that neither they, the revisions below them in their stack
+        (below, which land with them) nor the branch's file declare.
 
         The symbol behind a lazy getter usually exists on the branch, so grepping for its
         definition passes; what goes missing is the getter key in this file's `lazy` object, which
@@ -511,14 +608,14 @@ class Tree:
         """
         uses: dict[tuple[str, str], int] = {}
         added: dict[str, list[str]] = {}
-        for patch in patches:
+        for own, patch in [*((False, p) for p in below), *((True, p) for p in patches)]:
             path = None
             for line in patch.splitlines():
                 if line.startswith("+++ "):
                     path = line[6:] if line.startswith("+++ b/") else None
                 elif path and line.startswith("+"):
                     added.setdefault(path, []).append(line[1:])
-                    if JS_FILE_RE.search(path):
+                    if JS_FILE_RE.search(path) and own:
                         for name in LAZY_USE_RE.findall(line):
                             uses.setdefault((path, name), 0)
         missing = []
@@ -543,9 +640,51 @@ class Tree:
                                                     "bugs": bugs_of(first[1])} if first else None})
         return missing
 
-    def build_breaks(self, patches: list[str], branch: str) -> dict:
-        return {"missing_symbols": self.missing_symbols(patches, branch),
-                "signature_mismatches": self.signature_mismatches(patches, branch)}
+    def build_breaks(self, patches: list[str], branch: str, below: list[str] = ()) -> dict:
+        """below: the diffs of the revisions under these in their stack, which land with them. A break
+        one of them supplies the name or the new declaration for is dropped; their own breaks are theirs.
+        They stay out of the checks themselves: missing_symbols takes names in its patches' files as
+        local, so a lower revision touching an unrelated file that mentions the name would hide it."""
+        added: dict[str, list[str]] = {}
+        hunks: dict[str, list[tuple[int, int]]] = {}
+        # Per file, each lower hunk's last line in the stack's state so far and the lines it added on net.
+        shifts: dict[str, list[tuple[int, int]]] = {}
+
+        def back(f: str, n: int) -> int:
+            return n - sum(d for end, d in shifts.get(f, ()) if end < n)
+
+        for patch in reversed(below):  # bottom first: each diff counts lines in the state the ones under it leave
+            for f, hs in hunks_of(patch).items():
+                def moved(n: int) -> int:
+                    return n + sum(d for b, d, _, _ in hs if b < n)
+
+                added.setdefault(f, []).extend(x for *_, lines in hs for x in lines)
+                hunks.setdefault(f, []).extend((back(f, a), back(f, b)) for _, _, touched, _ in hs for a, b in touched)
+                shifts[f] = [(moved(end), d) for end, d in shifts.get(f, ())] + [(moved(b) + d, d) for b, d, _, _ in hs]
+
+        def supplied(m: dict) -> bool:
+            name, lang = m["name"], m["language"]
+            same = [f for f in added if SYMBOL_LANGUAGES[lang][0].search(f)
+                    or (DEFINED_BY[lang] and DEFINED_BY[lang].search(f))]
+            return (any(re.search(DEFINES.format(n=re.escape(name)), x) and not re.search(r"\boverride\b", x)
+                        for f in same for x in added[f])
+                    or any(re.search(rf"\b{re.escape(name)}\b", x) for f in m["defined_on_main_in"] for x in added.get(f, ())))
+
+        def declared(s: dict) -> bool:
+            # Like the patches' own declarations in signature_mismatches: one that takes this call's
+            # count, or a hunk over a branch declaration (a changed parameter line has no name on it).
+            old = self.blobs(self.ref(branch), s["declared_in"])
+            for f in s["declared_in"]:
+                lang = next((k for k in COMPILED if SYMBOL_LANGUAGES[k][0].search(f)), None)
+                if lang and (any(lo <= s["arguments"] <= hi
+                                 for lo, hi in decl_arities("\n".join(added.get(f, ())), s["name"], lang))
+                             or any(a <= last and first <= b for first, last in decl_lines(old[f] or "", s["name"], lang)
+                                    for a, b in hunks.get(f, ()))):
+                    return True
+            return False
+
+        return {"missing_symbols": [m for m in self.missing_symbols(patches, branch) if not supplied(m)],
+                "signature_mismatches": [s for s in self.signature_mismatches(patches, branch, back) if not declared(s)]}
 
     def missing_symbols(self, patches: list[str], branch: str) -> list[dict]:
         """Names the patches' added lines use that a file of the same language gained on main since the
@@ -662,7 +801,7 @@ class Tree:
             self._changed[key] = changed
         return self._gained[key]
 
-    def signature_mismatches(self, patches: list[str], branch: str) -> list[dict]:
+    def signature_mismatches(self, patches: list[str], branch: str, back=lambda f, n: n) -> list[dict]:
         """Calls in the patches' added compiled-language lines whose argument count fits a declaration
         main changed since the branch point and none of the branch's declarations of that name.
 
@@ -677,12 +816,13 @@ class Tree:
         added_text: dict[str, str] = {}
         old_ranges: dict[str, list[tuple[int, int]]] = {}
         for patch in patches:
+            for f, hs in hunks_of(patch).items():
+                # back: from the state the stack below leaves to the branch's lines, which decl_lines reads.
+                old_ranges.setdefault(f, []).extend((back(f, a), back(f, b)) for _, _, touched, _ in hs
+                                                    for a, b in touched)
             path, lines = None, []
             for line in patch.splitlines() + ["+++ end"]:
                 if path and line.startswith("@@"):
-                    m = HUNK_RE.match(line)
-                    start, count = int(m.group(1)), int(m.group(2) or 1)
-                    old_ranges.setdefault(path, []).append((start, start + max(count, 1) - 1))
                     if lines and lines[-1] != "\0":
                         lines.append("\0")
                 elif line.startswith("+++ "):
@@ -873,7 +1013,6 @@ def facts(bug: str, channel: str, branch: str, newer: list[str], tree: Tree, upl
         churn_after = [c for c in tree.log(f"{pending[-1]['sha']}..{tree.ref('main')}", "--", *files)
                        if c["sha"] not in own]
 
-    patches = [tree.git("show", "--format=", c["sha"]) for c in pending]
     after_cut = tree.bugs_in([str(b) for b in info["depends_on"]], f"{branch_ref}..{main_ref}")
 
     def status(b):
@@ -899,8 +1038,7 @@ def facts(bug: str, channel: str, branch: str, newer: list[str], tree: Tree, upl
                                + tree.landings(bug, f"{main_ref}..{tree.ref(n)}") for n in newer}},
         "pending": pending,
         "apply": tree.apply([c["sha"] for c in pending], branch) if pending else None,
-        # Replaced in main() from the uplift revisions' own diffs once they are downloaded.
-        "lazy_missing": ({"source": "main", "missing": tree.lazy_missing(patches, branch)} if pending else None),
+        "lazy_missing": None,  # filled in by main(), like build_breaks
         "build_breaks": None,  # filled in by main(), once the uplift diffs are or aren't downloaded
         "churn_before": churn_before,
         "churn_after": churn_after,
@@ -972,6 +1110,11 @@ def main():
             read_revisions(entries, token, args.diffs)
         except (OSError, RuntimeError, ValueError) as e:
             out["ai_change"] = f"not read: {e}"
+        try:
+            read_stacks(entries, token, args.diffs)
+        except (OSError, RuntimeError, ValueError, KeyError) as e:
+            for x in entries:
+                x["stack_below"] = f"not read: {e}"
         # Evidence when it's there, never a reason to stop: the review goes on without it.
         if read := [e for e in entries if "created" in e]:
             try:
@@ -983,13 +1126,18 @@ def main():
         e.setdefault("try", out.get("try") or out.get("ai_change") or f"not read: revision {e.get('ai_change')}")
     for b in out["bugs"]:
         atts = [e for e in b["uplift"]["attachments"] if e.get("revision")]
+        own = {e["revision"] for e in atts}
+        stack = {s["revision"]: s for e in atts if isinstance(e.get("stack_below"), list)
+                 for s in e["stack_below"] if s["revision"] not in own}
+        below = [Path(s["diff_file"]).read_text() for s in stack.values() if s.get("diff_file")]
         if atts and all(e.get("diff_file") for e in atts):
             patches = [Path(e["diff_file"]).read_text() for e in atts]
-            b["lazy_missing"] = {"source": "uplift", "missing": tree.lazy_missing(patches, args.channel)}
-            b["build_breaks"] = {"source": "uplift", **tree.build_breaks(patches, args.channel)}
+            b["lazy_missing"] = {"source": "uplift", "missing": tree.lazy_missing(patches, args.channel, below)}
+            b["build_breaks"] = {"source": "uplift", **tree.build_breaks(patches, args.channel, below)}
         elif b["pending"]:
             patches = [tree.git("show", "--format=", c["sha"]) for c in b["pending"]]
-            b["build_breaks"] = {"source": "main", **tree.build_breaks(patches, args.channel)}
+            b["lazy_missing"] = {"source": "main", "missing": tree.lazy_missing(patches, args.channel, below)}
+            b["build_breaks"] = {"source": "main", **tree.build_breaks(patches, args.channel, below)}
     json.dump(out, sys.stdout, indent=1)
     print()
 

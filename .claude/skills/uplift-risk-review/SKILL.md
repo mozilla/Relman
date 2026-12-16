@@ -126,6 +126,15 @@ Each bug's record, and what to do with it:
   or "not in the dashboard check" (the bug isn't in the dashboard's queue):
   nothing below its revisions was looked up, so only their own `ai_change`
   counts.
+- **`stack_below`**: the open revisions under this one in its Phabricator
+  stack, nearest first. Lando lands them with it, so `lazy_missing` and
+  `build_breaks` already count what they add as on the branch. `bug` says
+  whose each one is. One of this bug is a part without an approval flag:
+  treat it as a part left out (step 3). One of another bug is a
+  dependency: name it in the notes, and say whether that bug is in this
+  queue too. An entry with `error` or without `diff_file`,
+  or a string ("not read: ..."), means some of the stack wasn't counted:
+  say so.
 - **`try`**: reviewbot's try push for this revision, if it made one. Step 3
   says how it counts.
 - **`form`**: the latest `firefox-<channel> Uplift Approval Request`, parsed:
@@ -242,8 +251,9 @@ Release). Missing with no reason given → flag it.
   Rate it **high**, lead its **Why** with "won't build: `<name>` (Bug
   `<N>`)", or "fails at runtime: ..." for a JS entry, and treat that bug as
   a dependency in step 4. The only way to set an entry aside is to show the
-  patch defines the name itself, or calls something else of that name, and
-  say which in the line under the table. Neither
+  patch, or a revision below it in its stack that `stack_below` couldn't
+  read, defines the name itself, or that it calls something else of that
+  name, and say which in the line under the table. Neither
   check sees a missing include, a default argument used differently, or a
   change in behaviour, so *Applying is not compiling* above still applies.
   Null when nothing is pending.
