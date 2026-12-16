@@ -36,6 +36,12 @@ Per bug:
   churn_before main commits to the same files, before the fix, that the branch doesn't have, each
                marked touches_fix_lines when it changed the lines the fix changes
   churn_after  later commits to the same files on main
+  comments     the bug's comments, oldest first, without uplift forms or NOISE_ACCOUNTS (status-flag
+               nags, landing notices, intermittent failure logs), each capped at COMMENT_CAP
+               characters (truncated marks a cut one); flagged_attachment marks the comment that
+               created a flagged uplift attachment, where its author explains the patch
+  upstream     commit and review links to other projects (ANGLE, Mesa, cubeb, ...) in any comment,
+               uplift forms included, each with the comment it is in
 
 Per uplift attachment, try: reviewbot's newest try push for the revision (null if none): the branch
 version it was based on, the diff it built and whether that's the latest (or makes the same change),
@@ -78,6 +84,15 @@ PART_RE = re.compile(r"\bPart\s+(\d+)\b", re.IGNORECASE)
 REVERTS_RE = re.compile(r"This reverts commit ([0-9a-f]{7,40})")
 REVISION_RE = re.compile(r"phabricator\.services\.mozilla\.com/(D\d+)")
 FORM_FIELD_RE = re.compile(r"^- \*\*(.+?)\*\*:\s?(.*)$")
+UPSTREAM_RE = re.compile(r"https?://(?:github\.com/(?!mozilla-firefox/|mozilla/gecko-dev/|mozilla-mobile/)[\w.-]+/[\w.-]+/(?:commit|pull)/\w+"
+                         r"|[\w-]+-review\.googlesource\.com/c/\S+?/\+/\d+|crrev\.com/c/\d+"
+                         r"|[\w.-]+\.googlesource\.com/\S+?/\+/[0-9a-f]{7,40}"
+                         r"|[\w.-]+/\S+?/-/(?:commit|merge_requests)/\w+)")
+FORM_RE = re.compile(r"### firefox-\S+ Uplift Approval Request")
+CREATED_RE = re.compile(r"Created attachment (\d+)")
+NOISE_ACCOUNTS = {"release-mgmt-account-bot@mozilla.tld", "pulsebot@bmo.tld",
+                  "intermittent-bug-filer@mozilla.bugs", "orangefactor@bots.tld"}
+COMMENT_CAP = 1000
 NEW_HUNK_RE = re.compile(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@")
 HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? ")
 LAZY_USE_RE = re.compile(r"\blazy\.([A-Za-z_$][\w$]*)")
@@ -304,6 +319,36 @@ def latest_form(comments: list[dict], channel: str) -> dict | None:
     if not forms:
         return None
     return {"comment": forms[-1]["count"], "count": len(forms), **parse_form(forms[-1]["text"].strip())}
+
+
+def worth_reading(c: dict) -> bool:
+    """Neither empty, an uplift form, nor from an account that only posts status noise."""
+    return bool(t := c["text"].strip()) and c["creator"] not in NOISE_ACCOUNTS and not FORM_RE.match(t)
+
+
+def readable_comments(comments: list[dict], flagged: set[int]) -> list[dict]:
+    """The comments worth_reading, each capped at COMMENT_CAP characters."""
+    out = []
+    for c in filter(worth_reading, comments):
+        text = c["text"].strip()
+        e = {"n": c["count"], "by": c["creator"], "text": text[:COMMENT_CAP]}
+        if len(text) > COMMENT_CAP:
+            e["truncated"] = True
+        # A reply ("Comment on attachment N") carries the attachment's id too.
+        if (m := CREATED_RE.match(text)) and int(m.group(1)) in flagged:
+            e["flagged_attachment"] = int(m.group(1))
+        out.append(e)
+    return out
+
+
+def upstream_links(comments: list[dict]) -> list[dict]:
+    """Each other project's commit or review link, at its first mention. Uplift forms count: an author
+    may cite the upstream commit only there."""
+    first = {}
+    for c in comments:
+        for url in UPSTREAM_RE.findall(c["text"]):
+            first.setdefault(url, c["count"])
+    return [{"n": n, "url": url} for url, n in first.items()]
 
 
 def phab_token() -> str | None:
@@ -1030,6 +1075,8 @@ def facts(bug: str, channel: str, branch: str, newer: list[str], tree: Tree, upl
         # Missing: landed on main after the branch was cut, and never uplifted.
         "depends_on": [{**status(b), "missing_from_branch": str(b) in after_cut and str(b) not in uplifted}
                        for b in info["depends_on"]],
+        "comments": readable_comments(comments, {a["attachment"] for a in uplift}),
+        "upstream": upstream_links(comments),
         "uplift": {"attachments": uplift, "form": latest_form(comments, channel)},
         "landings": {"main": main, "branch": on_branch,
                      # On a newer branch: main landings it has as ancestors (they landed before it
