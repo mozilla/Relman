@@ -183,6 +183,10 @@ zero.
 components, and bugs that block a bug a watchlist entry names. Confirm those in a line rather than
 working them up; they still count toward "every survivor was looked at".
 
+A `gated` entry only pre-labels a related bug when it records a `--gate` preference, because
+`check_gates` re-resolves that every pass. A gate written only in prose is not re-checked: bug
+2084901, which turned a gated feature on for Nightly, was settled by one.
+
 ### How each mode is executed
 
 - **Daily:** one `daily-pass.py` run, then deep-dive the survivors, with the first pass delegated

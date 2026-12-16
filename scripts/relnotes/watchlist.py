@@ -841,6 +841,11 @@ def members(survivors: list[dict]) -> dict[str, tuple[str, dict, str]]:
     An entry names a bug by its key or by a bug number in its summary or notes ("meta 2060554"),
     so a new piece of a feature already judged is recognised without a workup. Only a direct
     `blocks` edge counts: bugs tied to their feature by summary prefix alone are not found.
+
+    A `gated` entry only settles its members when it records a preference gate (`--gate`), which
+    `check_gates` re-resolves every pass. A gate written only in prose is a judgement about one
+    bug's feature at one date: bug 2062972 was gated as "a fix inside an unshipped Linux feature",
+    and bug 2084901, which turned that feature on, inherited the verdict through the shared meta.
     """
     data = load()
     named: dict[str, tuple[str, dict]] = {}
@@ -857,6 +862,8 @@ def members(survivors: list[dict]) -> dict[str, tuple[str, dict, str]]:
     for s in survivors:
         for blocked in s.get("blocks") or []:
             hit = named.get(str(blocked))
+            if hit and hit[1].get("status") == "gated" and not hit[1].get("gates"):
+                continue
             if hit and hit[0] != s["bug"]:
                 out[s["bug"]] = (hit[0], hit[1], f"blocks {blocked}")
                 break

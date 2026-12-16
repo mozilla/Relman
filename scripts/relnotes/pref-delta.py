@@ -180,17 +180,23 @@ CHANNELS = {c: {sym: sym in on for sym in CHANNEL_SYMBOLS} for c, on in {
 # configurations, none of which is a BSD or Solaris build; `MOZ_THUNDERBIRD` for the same reason.
 # Adding them is what lets a `#if defined(XP_LINUX) || defined(XP_FREEBSD)` guard resolve at all.
 #
+# `MOZ_WAYLAND` is true on desktop Linux: toolkit/moz.configure defines it whenever the Wayland headers
+# are found, which every Firefox Linux release build has. A GTK build made without them is not one
+# of the four configurations this tool models. Left unmodelled it read as false, so bug 2084901's
+# `#elif defined(MOZ_WAYLAND) && defined(NIGHTLY_BUILD)` turned HDR on for Linux Nightly and the
+# delta reported "No preference default changes".
+#
 # `UNIX_BUT_NOT_MAC` stays False on Android even though XP_UNIX is true and XP_MACOSX is not: Gecko
 # uses that symbol in `firefox.js` only, which is never read for Android, so the value is
 # unreachable rather than wrong.
 PLATFORM_SYMBOLS = ("XP_WIN", "XP_MACOSX", "XP_DARWIN", "MOZ_WIDGET_GTK", "ANDROID",
                     "MOZ_WIDGET_ANDROID", "XP_UNIX", "XP_LINUX", "UNIX_BUT_NOT_MAC", "XP_IOS",
                     "MOZ_WIDGET_UIKIT", "XP_FREEBSD", "XP_OPENBSD", "XP_NETBSD", "XP_SOLARIS",
-                    "MOZ_THUNDERBIRD")
+                    "MOZ_THUNDERBIRD", "MOZ_WAYLAND")
 PLATFORMS = {p: {sym: sym in on for sym in PLATFORM_SYMBOLS} for p, on in {
     "win": {"XP_WIN"},
     "mac": {"XP_MACOSX", "XP_DARWIN", "XP_UNIX"},
-    "linux": {"MOZ_WIDGET_GTK", "XP_UNIX", "XP_LINUX", "UNIX_BUT_NOT_MAC"},
+    "linux": {"MOZ_WIDGET_GTK", "XP_UNIX", "XP_LINUX", "UNIX_BUT_NOT_MAC", "MOZ_WAYLAND"},
     "android": {"ANDROID", "MOZ_WIDGET_ANDROID", "XP_UNIX", "XP_LINUX"},
 }.items()}
 
