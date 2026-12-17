@@ -359,6 +359,18 @@ const highImpactMissingNightly = (r, since) => new Query([
   Chart("keywords", "nowords", "intermittent-failure"),
 ]);
 
+// Open top crashes on the branch that no other check already follows: not tracked
+// (Tracking+ not fixed) and not a regression (Open regressions).
+const openTopcrashes = (c) => new Query([
+  Eq("resolution", "---"),
+  In("product", HIGH_IMPACT_PRODUCTS),
+  In("classification", ["Client Software", "Components"]),
+  Keywords("topcrash"),
+  Chart("keywords", "nowords", "regression intermittent-failure"),
+  Chart(c.statusField, "equals", "affected"),
+  Chart(c.trackingField, "nowordssubstr", "+,blocking"),
+]);
+
 const relnoteNightlyPlus = () => new Query([Chart("cf_tracking_firefox_relnote", "equals", "nightly+")]);
 
 const relnotePlus = (c) => new Query([
@@ -585,10 +597,14 @@ function channelChecks(c, r) {
       { source: resolvedWindow("high-impact-for-beta", r, (since) => highImpactForBeta(r, since)),
         columns: [r.nightly.statusField, c.statusField] });
   }
+  const openTopcrashesCheck = () => add("open-topcrashes", "Open top crashes, affected, not tracked or a regression", "misc",
+    openTopcrashes(c), { columns: [c.statusField, c.trackingField] });
+  if (k === "beta") openTopcrashesCheck();
   if (k === "nightly") {
     add("high-impact-missing-nightly", "Recently resolved high impact fixes missing nightly version", "misc",
       highImpactMissingNightly(r, r.cycleStart),
       { source: resolvedWindow("high-impact-missing-nightly", r, (since) => highImpactMissingNightly(r, since)) });
+    openTopcrashesCheck();
     add("relnote-nightly-plus", "Release Notes Nightly+", "misc", relnoteNightlyPlus(), {
       columns: ["cf_tracking_firefox_relnote", c.statusField],
       skills: [{
