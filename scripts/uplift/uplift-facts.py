@@ -51,6 +51,7 @@ A failed lookup reads
 
 Usage:
   uplift-facts.py beta                  # every bug in the dashboard's beta.uplift-requested
+  uplift-facts.py beta --burndown       # the dashboard's beta.burndown: fixed and affected, nobody has asked for an uplift
   uplift-facts.py beta --fixed-newer    # only those fixed on a newer channel (the dashboard's filters)
   uplift-facts.py esr115 2079560        # just these bugs
   uplift-facts.py release --no-fetch
@@ -565,11 +566,11 @@ def channels() -> list[tuple[str, str]]:
     return [tuple(c) for c in json.loads(out)]
 
 
-def dashboard_check(channel: str, token: str | None) -> dict:
-    """The dashboard's <channel>.uplift-requested. With a Phabricator token each bug's flags.ai_conflict
+def dashboard_check(channel: str, token: str | None, name: str = "uplift-requested") -> dict:
+    """The dashboard's <channel>.<name>: uplift-requested, or burndown (fixed, affected, no uplift requested). With a Phabricator token each bug's flags.ai_conflict
     lists the revisions awaiting AI conflict approval in its own revisions or below them in the stack."""
     env = {**os.environ, "PHABRICATOR_API_TOKEN": token} if token else None
-    r = subprocess.run(["node", "dashboard/bin/check.js", f"{channel}.uplift-requested", "--json"],
+    r = subprocess.run(["node", "dashboard/bin/check.js", f"{channel}.{name}", "--json"],
                        cwd=ROOT, capture_output=True, text=True, env=env)
     return json.loads(r.stdout)
 
@@ -1100,7 +1101,9 @@ def main():
     ap.add_argument("--no-fetch", action="store_true")
     ap.add_argument("--fixed-newer", action="store_true",
                     help="only the bugs the dashboard's filters for fixed on a newer channel pass (any of them)")
-    ap.add_argument("--counts", action="store_true", help="print how many bugs there are with and without --fixed-newer, and stop")
+    ap.add_argument("--burndown", action="store_true",
+                    help="the dashboard's <channel>.burndown (fixed, affected, no uplift requested) instead of the pending requests")
+    ap.add_argument("--counts", action="store_true", help="print how many bugs there are with and without --fixed-newer, and in the burndown, and stop")
     ap.add_argument("--diffs", type=Path, help="write each uplift revision's raw diff to this directory")
     args = ap.parse_args()
 
@@ -1112,17 +1115,26 @@ def main():
     newer = [k for k in keys[:keys.index(args.channel)] if not k.startswith("esr")]
 
     token = phab_token()
-    check = dashboard_check(args.channel, token)
+    if args.burndown and args.fixed_newer:
+        sys.exit("error: --fixed-newer filters the uplift requests; the burndown has no such filter")
+    check_name = "burndown" if args.burndown else "uplift-requested"
+    check = dashboard_check(args.channel, token, check_name)
     if check.get("state") != "ok" and (args.counts or args.fixed_newer or not args.bugs):
-        sys.exit(f"error: {args.channel}.uplift-requested: {check.get('message') or check.get('state')}")
+        sys.exit(f"error: {args.channel}.{check_name}: {check.get('message') or check.get('state')}")
     labels = check.get("filters", [])
     # The ESR-only filter reads Phabricator: without it those bugs would drop out silently.
     if (args.counts or args.fixed_newer) and check.get("esr_only", "ok") != "ok":
         sys.exit(f"error: the ESR-only filter could not be applied ({check['esr_only']}): needs a Phabricator token")
     in_scope = [str(b["id"]) for b in check.get("bugs", []) if not args.fixed_newer or any(b["filters"])]
     if args.counts:
+        if args.burndown:
+            print(json.dumps({"burndown": len(check["bugs"]), "capped": check.get("capped", False)}))
+            return
+        burndown = dashboard_check(args.channel, token, "burndown")
         print(json.dumps({"all": len(check["bugs"]), "fixed_newer": sum(any(b["filters"]) for b in check["bugs"]),
-                          "filters": labels}))
+                          "filters": labels,
+                          "burndown": len(burndown.get("bugs", [])) if burndown.get("state") == "ok" else None,
+                          "burndown_capped": burndown.get("capped", False)}))
         return
 
     tree = Tree(trainlib.resolve_repo(args.repo), trainlib.gecko_remote())
@@ -1135,7 +1147,8 @@ def main():
 
     out = {"channel": args.channel, "repo": str(tree.repo),
            "branch_head": tree.git("log", "-1", "--format=%h %cs", tree.ref(args.channel)).strip(),
-           "scope": ("fixed on a newer channel: " + " or ".join(labels)) if args.fixed_newer and not args.bugs else "all pending",
+           "scope": ("burndown: fixed, affected, no uplift requested" if args.burndown and not args.bugs else
+                     ("fixed on a newer channel: " + " or ".join(labels)) if args.fixed_newer and not args.bugs else "all pending"),
            "bugs": [], "errors": []}
     for bug in args.bugs or in_scope:
         try:

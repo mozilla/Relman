@@ -437,7 +437,7 @@ function channelChecks(c, r) {
       aiConflict: true,
       skills: [{
         name: "uplift-risk-review",
-        summary: `a low, medium or high risk rating for each uplift patch, with a one-line reason. It offers to review every pending request, or only those already fixed on a newer channel. Run it as /uplift-risk-review ${c.key}`,
+        summary: `a low, medium or high risk rating for each uplift patch, with a one-line reason. It offers to review every pending request, only those already fixed on a newer channel, or the burndown (fixed and affected, no uplift requested yet). Run it as /uplift-risk-review ${c.key}`,
         args: c.key,
       }],
     });

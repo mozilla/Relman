@@ -1,6 +1,6 @@
 ---
 name: uplift-risk-review
-description: Risk-review the pending uplift requests from the dashboard's "Uplift requested" check (<channel>.uplift-requested, on the Beta, Release and ESR tabs) — for each bug, read the uplift patch itself (the branch-specific Phabricator revision, which can differ from what landed on main), the uplift request form, and how the fix has done on Nightly, and rate it low, medium or high risk with a one-line reason. Use when asked things like "review the uplift requests", "how risky are the beta uplifts", "anything risky in the esr115 uplift queue", "risk check the release uplifts". Takes the channel as an optional argument, e.g. `/uplift-risk-review esr115`, then asks whether to review everything pending or only what is already fixed on a newer channel.
+description: Risk-review the pending uplift requests from the dashboard's "Uplift requested" check (<channel>.uplift-requested, on the Beta, Release and ESR tabs) — for each bug, read the uplift patch itself (the branch-specific Phabricator revision, which can differ from what landed on main), the uplift request form, and how the fix has done on Nightly, and rate it low, medium or high risk with a one-line reason. Use when asked things like "review the uplift requests", "how risky are the beta uplifts", "anything risky in the esr115 uplift queue", "risk check the release uplifts". Takes the channel as an optional argument, e.g. `/uplift-risk-review esr115`, then asks whether to review everything pending, only what is already fixed on a newer channel, or the burndown (fixed and affected, no uplift requested yet).
 ---
 
 # Uplift risk review
@@ -37,24 +37,50 @@ running this may want just those. Get the counts:
 python3 scripts/uplift/uplift-facts.py <channel> --counts
 ```
 
-It prints `all`, `fixed_newer` and `filters`: the dashboard's filter labels for
+It prints `all`, `fixed_newer`, `filters` and `burndown`: the dashboard's filter labels for
 the channel, which are the ones `fixed_newer` counts any of (Beta: "Fixed in
 Nightly"; Release: "Fixed in Beta"; the newest ESR: "Fixed in Beta", "Fixed in
-154–162", "ESR-only"; an older ESR: "Fixed in ESR153", "ESR-only"). Ask with
-AskUserQuestion, two options, each with its count: **Everything pending**
-(`all`), or **Fixed in <the labels, joined with " or ">** (`fixed_newer`).
-Don't mark either option "(Recommended)": it's the person's call. Skip the question when `fixed_newer` equals `all`, or when `all` is 0. Choosing
-the second adds `--fixed-newer` to the command below; the report says which
-scope was reviewed.
+154–162", "ESR-only"; an older ESR: "Fixed in ESR153", "ESR-only"). `burndown` is the count in the dashboard's "Burndown (no uplift requested)"
+check (`<channel>.burndown`): bugs fixed and affected on the channel that
+nobody has asked to uplift (`null`: the check failed; leave that option out and
+say why). Ask with AskUserQuestion, up to three options, each with its count:
+**Everything pending** (`all`), **Fixed in <the labels, joined with " or ">**
+(`fixed_newer`), and **Burndown, no uplift requested** (`burndown`). Don't mark
+any option "(Recommended)": it's the person's call. Leave out the second when
+`fixed_newer` equals `all`, and leave out any option whose count is 0; skip the
+question when one option is left. Choosing the second adds `--fixed-newer` to
+the command below, the third `--burndown`; the report says which scope was
+reviewed. The first two are the pending requests; the third has none (see
+*Burndown* below).
+
+## Burndown
+
+With `--burndown` nobody has requested an uplift, so there is no flagged
+attachment, no request form and no try push to read: `uplift.attachments` is
+empty and `uplift.form` null, for every bug. That is expected, not "no flagged
+attachment". The question changes from "should we approve this request?" to
+"how risky would it be to uplift this fix, if someone asked?":
+
+- The patch is main's: the `pending` commits stand in for it, and `apply`,
+  `lazy_missing` and `build_breaks` already run on them (`source: "main"`).
+  Steps 2 to 5 and the rating work as written; skip what needs an uplift
+  revision (the AI conflict, stack and try checks, the comparison with main).
+- A bug with `pending` empty has nothing left to uplift (everything it landed
+  is on the branch already, or it never landed on main): say so in **Why**,
+  rate it **Could not tell**.
+- The report's **Risk** reads as "risk if uplifted". Add to **Comments**
+  whether the bug looks worth asking for, from the value criteria (severity,
+  regression status, reach), since nobody has made the case yet.
 
 ## Gather the facts
 
 The query lives in the dashboard (`dashboard/site/lib/catalogue.js`, check id
-`<channel>.uplift-requested`, e.g. `beta.uplift-requested`), never in this
+`<channel>.uplift-requested`, e.g. `beta.uplift-requested`, or
+`<channel>.burndown` with `--burndown`), never in this
 skill. One script gets the bugs from it and collects everything mechanical:
 
 ```sh
-python3 scripts/uplift/uplift-facts.py <channel> [--fixed-newer] --diffs ~/tmp/uplift-<channel>/diffs
+python3 scripts/uplift/uplift-facts.py <channel> [--fixed-newer | --burndown] --diffs ~/tmp/uplift-<channel>/diffs
 ```
 
 It fetches the Firefox checkout first (the one the release-note scripts use;
@@ -73,8 +99,9 @@ that failed to download). Rate only once Phabricator was read. Delete `~/tmp/upl
 report is done.
 
 - **`bugs` empty and no `errors`:** report "No pending uplift requests on
-  <channel>." and stop.
-- **`scope`:** "all pending", or the filters that were applied.
+  <channel>." (with `--burndown`: "Nothing in the <channel> burndown.") and
+  stop.
+- **`scope`:** "all pending", the filters that were applied, or the burndown.
 - **`errors`:** a bug the script couldn't read. Say which and why in the
   report; don't leave it out silently.
 - **`branch_head`:** the commit read, for the report's last line.
@@ -95,7 +122,7 @@ Each bug's record, and what to do with it:
   - Several attachments: a stack. Review it as a whole and note which part is
     the substantive one.
   - None: the risk is **Could not tell** ("no flagged attachment"). Don't
-    guess which patch is meant.
+    guess which patch is meant. (Burndown: see *Burndown* above.)
   - `ai_change` with `kind: merge-conflict`: Lando's AI resolved a conflict
     in this revision, so it differs from main by that resolution even when
     the merge with main conflicts or seems not to compile. `base_diff_file`
