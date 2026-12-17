@@ -11,10 +11,6 @@ const BUGS = "https://crash-stats.mozilla.org/api/Bugs/";
 const BUILDHUB = "https://buildhub.moz.tools/api/search";
 const SITE = "https://crash-stats.mozilla.org";
 
-const NO_RATE =
-  "No crash rate: Socorro has crash counts but not usage hours, so " +
-  "crashes per 1,000 hours cannot be derived from it. That number lives in telemetry.";
-
 const products = (c) => (c.isEsr ? ["Firefox"] : ["Firefox", "Fenix"]);
 
 // Is `version` a build of the line channel `c` is on?
@@ -128,7 +124,7 @@ async function nightlyBuild(buildId, product) {
 // Nightly ships two builds a day: the latest two, one by one, shown above the
 // series-wide numbers from forChannel. `product` is Firefox or Fenix.
 export async function latestBuilds(c, product = "Firefox") {
-  const out = { channel: c.key, label: `${c.label}${product === "Fenix" ? " Android" : ""}`, series: c.version, note: NO_RATE };
+  const out = { channel: c.key, label: `${c.label}${product === "Fenix" ? " Android" : ""}`, series: c.version };
   try {
     const ids = await cache.getOrRun(["nightly-builds", product, ymd(Date.now())],
       () => (product === "Fenix" ? latestAndroidBuilds(c) : latestNightlyBuilds()), 5 * 60_000);
@@ -143,7 +139,7 @@ export async function latestBuilds(c, product = "Firefox") {
 
 export async function forChannel(c) {
   const days = CRASH_WINDOW_DAYS[c.kind];
-  const out = { channel: c.key, label: c.label, series: c.version, days, note: NO_RATE };
+  const out = { channel: c.key, label: c.label, series: c.version, days };
   const start = new Date(Date.now() - days * 86_400_000);
   start.setUTCMinutes(0, 0, 0);
   const since = start.toISOString().replace(/\.\d{3}Z$/, "+00:00");

@@ -795,7 +795,7 @@ function nightlyCrashBlock(d) {
           s.known ? h("span", { class: "pill count", title: "Always near the top; not worth a bug of its own" }, "known") : null,
           s.bug ? extLink(`https://bugzilla.mozilla.org/${s.bug}`, `bug ${s.bug}`) : null)))))
       : h("p", { class: "muted" }, "No crash reports for this build yet.")));
-  return [head, h("div", { class: "crash-products" }, cols), h("p", { class: "muted small" }, d.note)];
+  return [head, h("div", { class: "crash-products" }, cols)];
 }
 
 function crashBlock(d) {
@@ -811,7 +811,7 @@ function crashBlock(d) {
         h("tr", {}, h("td", { class: "num" }, s.count.toLocaleString()), h("td", {}, extLink(s.url, s.signature))))))
     );
   });
-  return [head, h("div", { class: "crash-products" }, cols), h("p", { class: "muted small" }, d.note)];
+  return [head, h("div", { class: "crash-products" }, cols)];
 }
 
 // --- theme -----------------------------------------------------------------
