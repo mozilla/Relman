@@ -101,20 +101,48 @@ Per-bug, also note: a wrong bugbug auto-component, cross-links/See-Also, and whe
 - **VALID-NEW:** a quick longstanding check (is the implicated code unchanged across the current release tags?) is enough to decide whether it's current-cycle. Go deeper only if it is.
 - **Bot-handled bugs:** don't re-hunt. Validate a bot-named regressor with steps 1–2 only.
 
-Priority order: shipped-channel CLEAR-FUNCTIONAL-REGRESSION first, then REGRESSION-FINDABLE, then VALID-NEW, then regressor-less DUPLICATE pairs. **Do the code archaeology — do not default to recommending a mozregression range.** Only fall back to mozregression when archaeology is genuinely blocked, and then state the specific reason and the narrowest range.
+Priority order: shipped-channel CLEAR-FUNCTIONAL-REGRESSION first, then REGRESSION-FINDABLE, then VALID-NEW, then regressor-less DUPLICATE pairs.
 
-Attempt discovery in this order — don't jump straight to "needs a mozregression range":
+**Choose the method by the evidence on the bug:**
+- **Attached deterministic testcase + a wide range** (the last known-good version is more than one release before the first bad one, for example "works in ESR"): bisect. Run it automatically if you can (step 2); otherwise give the exact mozregression command. Do not name a candidate from archaeology here.
+- **No usable testcase:** code archaeology (step 3) is the workhorse. Don't default to a blind mozregression range.
+
+Bug 2107412 is why. Archaeology produced a convincing candidate (2083469), backed by an exact surface-size threshold match and an "in 162, not in ESR 153" containment check. The candidate was wrong. A bisect of the attached testcase found 2038325 in about 8 minutes. The containment check couldn't tell the two apart, because every commit in eight releases passed it. The threshold match proved the mask surface was full-size, not which commit made it so.
+
+Attempt discovery in this order:
 
 1. **If `regressed_by` is already set — validate, don't repeat.** Pull the named regressor; check version-timing (above) and area plausibility (does it touch code matching the symptom?). Correct it if it's actually a fix-tracking bug, a too-late landing, or the wrong area.
 
-2. **If there's a clean good/bad version boundary + an identifiable subsystem — do code archaeology over the release-tag range.** This is the workhorse and needs no mozregression. Reference recipe (how the 151→152 skip-link regressor, bug 2034851, was found):
+2. **If the bug has an attached deterministic testcase and the range is wider than one release — bisect.**
+   - **Automated, when the result can be judged by script.** Judge it by:
+     - composited pixels, e.g. a colour that is present only when correct;
+     - a JS expression on the page;
+     - a crash or hang.
+
+     Use `scripts/bisect-check.py` as mozregression's `--command` (setup and options are in its docstring).
+     1. Save the attachment to its own new directory, `/tmp/claude/bisect-<bug>/testcase/`, and read it before running anything.
+     2. **Validate the check first.** Run the script on a known-good build and a known-bad build with `--save`, and look at both images. If it doesn't call both correctly, stop. The bisect would be meaningless.
+     3. Run the bisect in the background: `~/.venvs/mozregression/bin/mozregression --good <ver> --persist /tmp/claude/bisect-<bug>/persist --command "<python> -W ignore <skill>/scripts/bisect-check.py '{binary}' --url file://... --pixel-good RRGGBB --log /tmp/claude/bisect-<bug>/oracle.log"`. Quote `{binary}`: the path contains `Firefox Nightly.app`.
+     4. **Audit the log afterwards.** Every verdict must be a clean good or bad, and there must be at least one good. mozregression counts exit code 2 (indeterminate) as bad. If any run logged `indeterminate`, discard the result.
+     5. If a download fails partway, resume with `--repo autoland --good <last good> --bad <first bad>`.
+     6. Report the final pushlog window. If the window holds more than one non-test change, read the diffs before naming one.
+
+     A bisect that passes this audit can be reported as `validated (bisected)`.
+   - **Known gotchas:**
+     - Headless `--screenshot` uses software rendering (SWGL) and misses bugs on the WebRender GPU path. The script reads back the composited output of a windowed build instead.
+     - `screencapture` lacks the Screen Recording permission in this shell.
+     - Older builds exit at startup unless `MOZ_APP_DATA`/`MOZ_LOCAL_APP_DATA` point at temp dirs. The script already does this.
+     - Firefox windows open and close on the user's screen for each build tested. Say so before starting.
+   - **Not automatable:** the bug needs user interaction beyond what a page can script, a logged-in site, Linux, Windows or Android only (this machine runs macOS builds), specific GPU or driver hardware, or it is intermittent. Give the user the exact command instead, for example `mozregression --good <ver> -a "<attachment url>"`, and don't name a candidate.
+
+3. **If there's a clean good/bad version boundary + an identifiable subsystem — do code archaeology over the release-tag range.** This is the workhorse when there is no testcase to bisect. Reference recipe (how the 151→152 skip-link regressor, bug 2034851, was found):
    - Locate the mechanism in current code (e.g. the "sequential focus navigation starting point" → `PresShell::GoToAnchor` / `nsFocusManager` / `Document::SetFocusNavigationStartingPoint`).
    - `git log --oneline FIREFOX_<good>_RELEASE..FIREFOX_<bad>_RELEASE -- <implicated files>` and scan for commits in the matching area.
    - Match by area + read the diff for *how* it changed the behavior; apply the version-timing guardrail.
    - State the candidate, the mechanism, and a suggested fix direction — labeled "candidate," never asserted as certain.
    - For dot-release regressions, diff the two release tags directly (e.g. `FIREFOX_152_0_1_RELEASE..FIREFOX_152_0_2_RELEASE`) — those ranges are small (tens of commits) and often pinpoint it.
 
-3. **Otherwise — recommend a mozregression range from the reporter, and say why** code archaeology wasn't viable (vague boundary like "a few weeks ago" with no version, no reproducible STR, or no identifiable subsystem). mozregression (download-and-bisect builds against a live repro) is the fallback, not the first resort.
+4. **Otherwise — recommend a mozregression range from the reporter, and say why** code archaeology wasn't viable (vague boundary like "a few weeks ago" with no version, no reproducible STR, or no identifiable subsystem). Give the narrowest range and the exact command.
 
 ### Deep-dive every candidate before you name it
 
@@ -122,7 +150,7 @@ A candidate is a hypothesis until it survives this. **Do not report a regressor 
 
 0. **Search for an existing bug first.** Before any archaeology, search for the symptom: summary and comments, same component, created this cycle, **any status including RESOLVED FIXED**. If a match exists, the job is a dup plus validating its regressor, not a new hunt. A fixed match means "ships in the next dot release or uplift", not "needs a regressor". Report it under **Looked new, actually dupes**. Do this even when the archaeology already looks promising: a strong-looking mechanism in a nearby commit can still be the wrong one.
 
-1. **Prove version timing by tag containment, not by arithmetic.** `git merge-base --is-ancestor <commit> FIREFOX_<ver>_RELEASE` against the version the bug was reported against, plus the tag *before* it. Do not infer the shipping version from the landing date and the merge calendar — that reasoning is wrong often enough to matter (a candidate that looks like it landed one cycle late can be in the release tag anyway). Also read `target_milestone` / `cf_status_firefoxNN` on the candidate bug itself and reconcile the two; if they disagree, containment wins and say so.
+1. **Prove version timing by tag containment, not by arithmetic.** `git merge-base --is-ancestor <commit> FIREFOX_<ver>_RELEASE` against the version the bug was reported against, plus the tag *before* it. **Containment only counts if it can rule commits out.** The candidate must be in the first bad version and absent from the *adjacent* last-good version. A distant good version (ESR, "worked last year", "works in 150" against a 162 report) can't separate the candidate from anything else that landed in between. In that case, timing is unproven: say so, and narrow the range (bisect, step 2 above) before naming anyone. Do not infer the shipping version from the landing date and the merge calendar — that reasoning is wrong often enough to matter (a candidate that looks like it landed one cycle late can be in the release tag anyway). Also read `target_milestone` / `cf_status_firefoxNN` on the candidate bug itself and reconcile the two; if they disagree, containment wins and say so.
 
 2. **Read the pre-patch state, not just the diff.** `git show <commit>^:<path>` and compare against current. The claim you need is "before this, X happened; after, Y happens" — a commit merely *touching* the implicated area is not evidence. This is the single highest-value step; it is what separates a real mechanism from area pattern-matching.
 
@@ -134,9 +162,9 @@ A candidate is a hypothesis until it survives this. **Do not report a regressor 
 
 6. **Try to falsify it.** Name the check that would disprove your candidate and run it. Expect to discard hypotheses at this step — a reverted commit in a dot-release diff that merely *sounds* related, or a mechanism whose code path turns out never to be reached. Retract cleanly in the output; a corrected mechanism is a result, not a failure.
 
-7. **State the residual gap and the one cheap test that closes it.** If you cannot verify end-to-end from code (no build, behavior only observable at runtime), say exactly what is unverified, then name the narrowest decisive test — usually two specific adjacent versions bracketing the candidate's landing (`N-1` vs `N`), or a currently-downloadable ESR that predates it. That beats a blind mozregression range and is a far better ask of a reporter.
+7. **State the residual gap and the one cheap test that closes it.** If you cannot verify end-to-end from code (no build, behavior only observable at runtime), say exactly what is unverified, then name the narrowest decisive test — usually two specific adjacent versions bracketing the candidate's landing (`N-1` vs `N`), or a currently-downloadable ESR that predates it. That beats a blind mozregression range and is a far better ask of a reporter. **If you can run that test yourself (step 2 tooling), run it.** If the decisive test has not been run and step 1 containment didn't rule other commits out, the result is not a candidate. Report it as `none — bisect needed`, give the command, and mention the archaeology lead only as a lead in the Explanation.
 
-Only after all seven: report it as `candidate`. Reserve `validated` for a candidate that already had `regressed_by` set and passed steps 1–5, or one where the mechanism is confirmed end-to-end. Never write to Bugzilla either way.
+Only after all seven: report it as `candidate`. Reserve `validated` for a candidate that already had `regressed_by` set and passed steps 1–5, or one where the mechanism is confirmed end-to-end. Use `validated (bisected)` for a regressor found by an automated bisect that passed the step 2 log audit. Never write to Bugzilla either way.
 
 `searchfox-cli` may not be installed in every environment; if it isn't, use a current local checkout with narrow `rg` / `git log` and note the constraint.
 
@@ -155,7 +183,7 @@ This is the "tell me like the last chemspill" signal (e.g. the 152.0.2 newtab/l1
 Two passes: **(1) classify**, then **(2) hunt regressors** on the CLEAR-FUNCTIONAL-REGRESSION / REGRESSION-FINDABLE / VALID-NEW buckets, plus any DUPLICATE pair where neither bug has a regressor (see Finding regressors → prioritize the hunt). Pass 2 is not optional when qualifying bugs exist.
 
 - **Small list (≲ 15 bugs):** classify inline one bug at a time, then hunt regressors on the qualifying buckets.
-- **Larger list:** fan out parallel subagents in batches (e.g. ~7–8 bugs each) for pass 1. For pass 2, fan out one focused regressor-hunt subagent per qualifying bug (or small groups of related bugs), each instructed to do archaeology first and label any candidate "candidate." Give every subagent the freshness + version-timing guardrails **and the candidate deep dive (step 0's existing-bug search plus the seven steps)** verbatim — a subagent that returns a candidate without the deep-dive evidence has not finished, so send it back rather than relaying an unverified candidate. Then synthesize.
+- **Larger list:** fan out parallel subagents in batches (e.g. ~7–8 bugs each) for pass 1. For pass 2, fan out one focused regressor-hunt subagent per qualifying bug (or small groups of related bugs), each told to pick the method per Finding regressors (bisect when there's an attached deterministic testcase and a wide range, archaeology otherwise) and to label any candidate "candidate". Bisects open Firefox windows and download several GB, so run them one at a time from the main session rather than from parallel subagents. A subagent should hand back "bisect needed", with the testcase URL and range, rather than running one itself. Give every subagent the freshness + version-timing guardrails **and the candidate deep dive (step 0's existing-bug search plus the seven steps)** verbatim — a subagent that returns a candidate without the deep-dive evidence has not finished, so send it back rather than relaying an unverified candidate. Then synthesize.
 
 When synthesizing, spot-check any candidate you intend to relay, especially one that contradicts a hypothesis already posted on the bug: re-run steps 1 and 2 yourself. Subagents report plausible-sounding candidates confidently; the containment test and the pre-patch read are cheap enough to repeat and are what catch it.
 
@@ -194,7 +222,7 @@ Report only what Focus says to report. Use the format rules below for every tabl
   A deep-dived regressor typically takes the main row plus `↳ evidence` and `↳ action`.
 - **Needinfo drafts go on a `↳ needinfo` row** directly under the bug: put the italic, quoted draft in the last column and leave the other cells empty.
 - **Mark deep-dived regressors with `(deep dive)`** in the Regressor column, and put the evidence in that row as **Mechanism**, **Containment** and **Test**.
-- **Regressor column values:** a bug number plus `candidate` or `validated`, or `none — longstanding`, `none — blocked (reason)`, or `n/a`. Never present a candidate as certain.
+- **Regressor column values:** a bug number plus `candidate`, `validated` or `validated (bisected)`, or `none — bisect needed`, `none — longstanding`, `none — blocked (reason)`, or `n/a`. Never present a candidate as certain. For `none — bisect needed`, put the exact mozregression command on the `↳ action` row.
 - **For a bot-handled bug that is reported because something is missing,** add **Bot:** with the bot's conclusion in a few words, and **Missing:** for what still needs doing.
 - **Security-restricted bugs** may be named as leads, marked **"security-restricted — don't cite publicly"**.
 
