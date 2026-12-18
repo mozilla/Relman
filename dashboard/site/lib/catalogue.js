@@ -408,6 +408,13 @@ function readable(iso) {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${hhmm} UTC`;
 }
 
+// The branch a fix must already be on before an uplift to `c` is ready: Beta
+// looks at Nightly, Release at Beta, the newest ESR at Beta and an older ESR at
+// the next newer ESR.
+export function newerBranch(c, r) {
+  return { beta: r.nightly, release: r.beta }[c.kind] ?? r.esrs[r.esrs.indexOf(c) - 1] ?? r.beta;
+}
+
 // Every check for one channel, in display order within each tier.
 function channelChecks(c, r) {
   const k = c.kind;
@@ -426,10 +433,8 @@ function channelChecks(c, r) {
   add("tracking-requested", "Tracking requested", "1", trackingRequested(c));
   if (mainline) add("relnote-requests", "Release Note Requests", "1", relnoteRequests(c));
   if (k !== "nightly") {
-    // An uplift is easier to judge once the next newer branch has it: Beta
-    // looks at Nightly, Release at Beta, the newest ESR at Beta and an older
-    // ESR at the next newer ESR.
-    const newer = { beta: r.nightly, release: r.beta }[k] ?? r.esrs[r.esrs.indexOf(c) - 1] ?? r.beta;
+    // An uplift is easier to judge once the next newer branch has it.
+    const newer = newerBranch(c, r);
     const newerName = newer.isEsr ? `ESR${newer.version}` : cap(newer.kind);
     const filters = [{ label: `Fixed in ${newerName}`, fields: [newer.statusField] }];
     // The newest ESR also offers the versions between it and Beta: a fix that

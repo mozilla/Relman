@@ -244,15 +244,26 @@ function renderDashboard(main, token) {
   main.replaceChildren(
 
     h("h2", {}, "Needs attention"),
-    h("p", { class: "muted" }, "Distinct bugs across each channel's Tier 1 queues. The same bug can sit in several queues, so this is not the sum of the rows."),
+    h("p", { class: "muted" }, "Distinct bugs across each channel's Tier 1 queues, minus the uplift requests that are not ready (see each tab). The same bug can sit in several queues, so this is not the sum of the rows."),
     cards,
   );
   for (const p of PAGES.filter((p) => p.id !== "misc")) {
-    const [num, detail] = p.id === "esr" ? loadEsrHeadline(token, true) : loadHeadline(p.id, "Tier 1, distinct bugs", token);
+    const [num, detail] = p.id === "esr" ? loadEsrHeadline(token, true) : loadHeadline(p.id, `Tier 1, distinct bugs${excluding(p.id)}`, token);
     detail.classList.add("card-detail");
     cards.append(h("a", { class: p.id === "esr" ? "card wide" : "card", href: `#${p.id}` }, h("div", { class: "card-title" }, tabLabel(p)), num, detail));
   }
 }
+
+// What the headline leaves out: uplift requests whose fix is not yet in the
+// branch the check compares against (catalogue.newerBranch, as the filters do).
+function upliftExclusion(page) {
+  const name = (c) => (c.isEsr ? `ESR${c.version}` : c.kind[0].toUpperCase() + c.kind.slice(1));
+  if (page === "beta" || page === "release") return `uplifts that have not yet landed on ${name(catalogue.newerBranch(releases[page], releases))}`;
+  if (page !== "esr") return "";
+  const parts = releases.esrs.map((e) => `${name(catalogue.newerBranch(e, releases))} (${name(e)})`);
+  return `uplifts that are pending ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} or ${parts.at(-1)}` : parts[0]}`;
+}
+const excluding = (page) => (upliftExclusion(page) ? `, excluding ${upliftExclusion(page)}` : "");
 
 function tabLabel(p) {
   if (!releases || !["nightly", "beta", "release"].includes(p.id)) return p.label;
@@ -264,7 +275,7 @@ function loadHeadline(page, caption, token) {
   const num = h("div", { class: "big pending" }, h("span", { class: "spinner big-spinner" }));
   const detail = h("div", { class: "muted" }, caption);
   const tier1 = catalogue.pageChecks(page, releases).filter((c) => c.tier === "1");
-  const load = () => runner.headline(tier1, apiKey()).then((hl) => {
+  const load = () => runner.headline(tier1, apiKey(), null, phabToken()).then((hl) => {
     if (token === renderToken) fillHeadline(num, detail, hl, caption);
   }).catch((e) => {
     if (token !== renderToken) return;
@@ -284,16 +295,17 @@ function loadEsrHeadline(token, compact = false) {
     const num = h("div", { class: "big pending" }, h("span", { class: "spinner big-spinner" }));
     return { label, num, el: h("div", { class: "headline-item" }, num, h("div", { class: "muted" }, compact ? label : `${label} need attention`)) };
   });
-  const note = h("div", { class: "muted" }, "Distinct Tier 1 bugs, grouped by ESR tracking flag.");
+  const note = h("div", { class: "muted" }, `Distinct Tier 1 bugs, grouped by ESR tracking flag${excluding("esr")}.`);
   const tier1 = catalogue.pageChecks("esr", releases).filter((c) => c.tier === "1");
-  const load = () => runner.headline(tier1, apiKey(), versions).then((hl) => {
+  const load = () => runner.headline(tier1, apiKey(), versions, phabToken()).then((hl) => {
     if (token !== renderToken) return;
     const partial = hl.incomplete.length > 0;
     nums.forEach((n, i) => {
       n.num.className = `big ${headlineBand(hl.breakdown[i].count, partial)}`;
       n.num.textContent = partial ? `≥ ${hl.breakdown[i].count}` : hl.breakdown[i].count;
     });
-    note.replaceChildren("Distinct Tier 1 bugs, grouped by ESR tracking flag.");
+    note.replaceChildren(`Distinct Tier 1 bugs, grouped by ESR tracking flag${excluding("esr")}.`);
+    note.append(unfilteredNote(hl));
     if (partial) note.append(h("ul", { class: "incomplete" }, hl.incomplete.map((i) => h("li", {}, `${i.title}: ${i.reason}`))));
   }).catch((e) => {
     if (token !== renderToken) return;
@@ -316,11 +328,17 @@ function headlineBand(count, partial) {
   return count < HEADLINE_GREEN_BELOW ? "good" : "mid";
 }
 
+// Shown when a check could not apply its ESR-only filter, so the count includes requests that are not ready.
+function unfilteredNote(hl) {
+  if (!hl.unfiltered.length) return "";
+  return h("ul", { class: "incomplete" }, hl.unfiltered.map((u) => h("li", {}, `${u.title}: counts every uplift request, ${u.reason}`)));
+}
+
 function fillHeadline(num, detail, hl, caption) {
   const partial = hl.incomplete.length > 0;
   num.className = `big ${headlineBand(hl.count, partial)}`;
   num.textContent = partial ? `≥ ${hl.count}` : hl.count;
-  detail.replaceChildren(caption);
+  detail.replaceChildren(caption, unfilteredNote(hl));
   if (partial) {
     detail.append(h("ul", { class: "incomplete" },
       hl.incomplete.map((i) => h("li", {}, `${i.title}: ${i.reason}`))));
@@ -337,7 +355,7 @@ async function renderPage(main, page, token) {
 
   if (page !== "misc") {
     main.append(h("section", { class: "headline" }, ...(page === "esr" ? loadEsrHeadline(token)
-      : loadHeadline(page, "distinct bugs need attention across Tier 1", token))));
+      : loadHeadline(page, `distinct bugs need attention across Tier 1${excluding(page)}`, token))));
   } else {
     main.append(h("p", { class: "muted" }, "Not about any one version. Nothing here runs until you open it."));
   }

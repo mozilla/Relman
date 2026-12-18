@@ -120,14 +120,20 @@ async function execute(check, key, opts, fresh, phabToken) {
 // branches (the ESR-only filter). Fills in the result and sets result.ai_conflict
 // and result.esr_only to "ok", "no_token" or "failed". The Bugzilla part of the
 // row never depends on it. Both read the same bug attachments, fetched once.
-// Runs once per result; later calls get the same promise.
+// Each part runs once per result; later calls get the same promise.
 export function loadPhabricator(check, result, key, phabToken, fresh = false) {
   if (result.state !== "ok") return Promise.resolve();
   result.phabricator ??= Promise.all([
-    check.aiConflict ? classifyAiConflicts(check, result, key, phabToken, fresh) : null,
-    check.filters.some((f) => f.derived === "esr_only") ? classifyEsrOnly(check, result, key, phabToken, fresh) : null,
+    check.aiConflict ? (result.aiLoad ??= classifyAiConflicts(check, result, key, phabToken, fresh)) : null,
+    loadEsrOnly(check, result, key, phabToken, fresh),
   ]);
   return result.phabricator;
+}
+
+// Just the ESR-only filter, for callers that need nothing else from Phabricator.
+export function loadEsrOnly(check, result, key, phabToken, fresh = false) {
+  if (result.state !== "ok" || !check.filters.some((f) => f.derived === "esr_only")) return Promise.resolve();
+  return (result.esrLoad ??= classifyEsrOnly(check, result, key, phabToken, fresh));
 }
 
 // [state, value]: "no_token" without a token, "failed" if the lookup throws.
@@ -184,11 +190,26 @@ const title = (c) => (c.channel ? `${c.channel.label} · ${c.title}` : c.title);
 // `versions` (optional, most urgent first) splits the bugs by ESR tracking
 // flag: a bug tracked "161+" on any ESR goes under 161, in the first version
 // that matches. Bugs tracked for none of them are counted as "untracked".
-export async function headline(checks, key, versions = null) {
-  const results = await Promise.all(checks.map((c) => run(c, key)));
+//
+// A check with filters (Uplift requested) counts only the bugs in one of them:
+// those whose fix is already in the next newer branch, so they can be uplifted
+// now. The ESR-only filter reads Phabricator; without a token (or if the lookup
+// fails) every request on that check is counted, and the check is listed in
+// `unfiltered` so the page can say the count runs high.
+export async function headline(checks, key, versions = null, phabToken = "") {
+  const results = await Promise.all(checks.map(async (c) => {
+    const r = await run(c, key, {}, { phabToken });
+    if (r.state !== "ok" || !c.filters.length) return r;
+    await loadEsrOnly(c, r, key, phabToken);
+    // Filter a copy: r is the cached result the check's own table shows.
+    // Without the ESR-only answer, keep every request rather than miss those bugs.
+    const bugs = r.esr_only && r.esr_only !== "ok" ? r.bugs : r.bugs.filter((b) => b.filters.some(Boolean));
+    return { ...r, bugs, count: bugs.length, unclassified: r.esr_only && r.esr_only !== "ok" ? r.esr_only : null };
+  }));
   const ids = new Set();
   const tracked = new Map(); // bug id -> tracking values across every row it appears in
   const incomplete = [];
+  const unfiltered = []; // checks counted without their ESR-only filter, so the count runs high
   results.forEach((r, i) => {
     if (r.state === "ok") {
       for (const b of r.bugs) {
@@ -196,6 +217,7 @@ export async function headline(checks, key, versions = null) {
         const vals = tracked.get(b.id) ?? tracked.set(b.id, []).get(b.id);
         for (const v of Object.values(b.hidden ?? {})) vals.push(...v.split(/[ ,]+/));
       }
+      if (r.unclassified) unfiltered.push({ title: title(checks[i]), reason: r.unclassified === "no_token" ? "needs a Phabricator token" : "the Phabricator lookup failed" });
       if (r.capped) incomplete.push({ title: title(checks[i]), reason: "hit Bugzilla's row cap" });
     } else {
       const reason = r.state === "needs_key" ? "needs an API key" : (r.message ?? r.state);
@@ -216,5 +238,6 @@ export async function headline(checks, key, versions = null) {
     sum_of_rows: results.reduce((s, r) => s + (r.count ?? 0), 0),
     checks: results.length,
     incomplete,
+    unfiltered,
   };
 }
