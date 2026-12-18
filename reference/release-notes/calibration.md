@@ -275,8 +275,9 @@ Two things worth keeping from the attempt, because they cost real effort to lear
 2004 feature request ("put source URL into the saved file's properties") that was proposed as a
 Tier 1 candidate. Its **only** landing was `Document how Firefox records download origin metadata …
 DONTBUILD` — documentation, no code. An old bug suddenly showing activity is very often cleanup or
-docs, not the feature finally arriving. `DONTBUILD` and leading `Document…` are now mechanical
-drops, but the habit matters more than the patterns.
+docs, not the feature finally arriving. `DONTBUILD` (except on uplifts, see "Drop-audit
+lessons") and leading `Document…` are now mechanical drops, but the habit matters more than the
+patterns.
 
 **The reference outcome:** of 29 survivors on build 20260731085738, the Release Manager took **three**
 to ask developers about — 1477920, 2051354, 2058840. The skill had proposed two of those in Tier 1
@@ -361,6 +362,14 @@ were rejected and why.
   dropped as localization work because `android-l10n-reviewers` appeared in the commit's `r=` list.
   A false drop is invisible in the survivor list by construction, so the drop list is the only place
   it can surface.
+- **A main-only rule applied to a beta window.** On the 163 beta-uplift pass the `DONTBUILD` subject
+  rule dropped 2101672 and 2072129 (TikTok and Reddit audio crackling), which became the pass's first
+  ask: relman pushes uplifts `DONTBUILD` and then one full graph, so on a release branch the marker
+  says nothing about the change. Subjects carrying an `a=` approval marker are now exempt. A drop
+  rule written against main needs a second look before it is trusted on a release-branch window.
+  The same pass found the rule inert on main: `strip_reviewers` swallowed a trailing `DONTBUILD`
+  with the `r=` list. Restoring it drops about 475 more bugs over FIREFOX_NIGHTLY_147_END..main,
+  none of them in a shipped note.
 - **Asks that never became nominations.** Of the first eleven asks, three set the `relnote-firefox`
   flag and two developers replied enthusiastically *without* setting it, leaving those nominations
   invisible to the process. Hence leading the ask with the flag rather than the wording.

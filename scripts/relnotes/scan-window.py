@@ -155,8 +155,11 @@ DROP_SUBJECT_PATTERNS = [
         # "Document how Firefox records download origin metadata ... DONTBUILD", read as
         # a 20-year-old feature finally shipping.
         r"^\s*Document(ing)?\b",
-        # DONTBUILD means the change cannot affect a build, so it cannot be user-facing.
-        r"\bDONTBUILD\b",
+        # DONTBUILD on main means the change cannot affect a build, so it cannot be user-facing.
+        # Not on a release branch: relman pushes uplifts DONTBUILD and then one full graph, so an
+        # `a=` approval marker exempts the subject. On main that frees 3 bugs over
+        # FIREFOX_NIGHTLY_120_END..163_END; the rest of its DONTBUILD `a=` subjects are No Bug.
+        r"^(?!.*\ba=).*\bDONTBUILD\b",
         r"\bstring(s)? (update|import|freeze)\b",
         # `l10n` alone matched a code fix that merely touched l10n sources: bug 2049845 ("Stop
         # AboutNewTabResourceMapping from re-entering its own observer when registering shadow l10n
@@ -286,7 +289,10 @@ REVIEWER_SUFFIX_RE = re.compile(r"\s+r[=?][\w#,.@!\- ]+$")
 
 
 def strip_reviewers(subject: str) -> str:
-    return REVIEWER_SUFFIX_RE.sub("", subject).strip()
+    # The suffix pattern also swallows a trailing DONTBUILD, which the drop rules need to see.
+    return REVIEWER_SUFFIX_RE.sub(
+        lambda m: " DONTBUILD" if "DONTBUILD" in m.group() else "", subject
+    ).strip()
 
 
 def tidy_subject(subject: str) -> str:
