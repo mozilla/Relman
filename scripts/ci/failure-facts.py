@@ -14,7 +14,7 @@ and the output says which push the failure is on, which pushes could have caused
 back to the last push where the same job passed, which is wider than the failing push when relman
 pushes DONTBUILD and then one full graph), whether a later push turned it green again, the failure
 lines, each suspect commit with its files and its git sha, and where the same bugs landed on main,
-beta, release and the other ESRs.
+beta, release and the other live ESRs (per product-details).
 
 Nothing about branches or versions is fixed here. The branch comes from the Treeherder repo name
 (`mozilla-central` is `main`, `mozilla-<x>` is `<x>`, anything else is itself) and the other
@@ -324,10 +324,16 @@ def landings(gecko: Path, remote: str, skip: str, bugs: set[str], since: str) ->
     if not bugs:
         return {}
     refs = []
+    try:
+        live = {f"esr{v}" for v in trainlib.train_versions()["esr"]}
+    except Exception as e:
+        print(f"# product-details unreachable ({e}); listing every esr ref", file=sys.stderr)
+        live = None
     for r in trainlib.git(gecko, "for-each-ref", f"refs/remotes/{remote}",
                           "--format=%(refname:short)").split():
         name = r.split("/", 1)[-1]  # origin/HEAD shortens to bare "origin"
-        if "/" in r and BRANCH_REF.match(name) and name != skip:
+        if "/" in r and BRANCH_REF.match(name) and name != skip and (
+                live is None or not name.startswith("esr") or name in live):
             refs.append(r)
     pattern = "Bug (" + "|".join(sorted(bugs)) + ")([^0-9]|$)"
     out: dict = {b: {} for b in bugs}

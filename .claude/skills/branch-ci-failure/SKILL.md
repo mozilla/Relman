@@ -65,7 +65,8 @@ Read these fields of the JSON:
   known intermittent bugs that match) and the error summary. With the log
   viewer link, it also has `excerpt_at_requested_line`.
 - **`landings_elsewhere`**: for each bug in the window, the commits on every
-  other branch ref (main, beta, release, the other ESRs).
+  other branch ref (main, beta, release, the other live ESRs per
+  product-details).
 - **`bugs`**: Bugzilla basics. When `bugzilla_key_used` is false, security
   bugs show as "not visible": say so, and ask the user for a key if the bug
   matters.
