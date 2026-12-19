@@ -808,7 +808,7 @@ def train_versions() -> dict:
         "nightly": major("FIREFOX_NIGHTLY"),
         "beta": major("LATEST_FIREFOX_DEVEL_VERSION"),
         "release": major("LATEST_FIREFOX_VERSION"),
-        "esr": sorted({v for v in (major("FIREFOX_ESR"), major("FIREFOX_ESR_NEXT")) if v}),
+        "esr": sorted({major(k) for k in d if k.startswith("FIREFOX_ESR")} - {None}),
     }
 
 

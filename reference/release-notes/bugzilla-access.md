@@ -115,7 +115,7 @@ curl -s https://product-details.mozilla.org/1.0/firefox_versions.json
 - `FIREFOX_NIGHTLY` → what lands on `firefox-main` today. Call it **N**.
 - `LATEST_FIREFOX_DEVEL_VERSION` → Beta (**N-1**).
 - `LATEST_FIREFOX_VERSION` → Release (**N-2**).
-- `FIREFOX_ESR` / `FIREFOX_ESR_NEXT` → ESR.
+- every `FIREFOX_ESR*` key → the live ESRs.
 - `NEXT_MERGE_DATE` / `LAST_MERGE_DATE` → the cycle boundaries, which define a full-cycle scan
   window.
 
