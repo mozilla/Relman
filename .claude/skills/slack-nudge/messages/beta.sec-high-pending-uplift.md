@@ -10,7 +10,7 @@ bugs", never by rating (sec-high, sec-critical).
 `<beta>` is the version from the check's `channel` (`Fx160 beta` → 160).
 
 **Affected ESRs:** a bug's `flags` include each current ESR's status
-(`cf_status_firefox_esr140` and so on). The ESRs whose status is `affected`
+(`cf_status_firefox_esr153` and so on). The ESRs whose status is `affected`
 are that bug's `<esrs>`, newest first, written like `ESR 153 and 115`. Leave
 the ESR wording out for a bug with none.
 

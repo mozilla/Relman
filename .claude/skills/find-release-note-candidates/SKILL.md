@@ -407,7 +407,7 @@ The scan checks `cf_status_firefox{N}`, `{N-1}`, `{N-2}`, and the live ESR versi
 survivor whose earliest landed version is below N:
 
 ```
-2033733  Core :: Networking  [UPLIFTED -> note belongs to 154, also ESR 140]
+2033733  Core :: Networking  [UPLIFTED -> note belongs to 154, also ESR 153]
 ```
 
 Report the **target version per candidate**, not one version for the whole run.
