@@ -111,7 +111,9 @@
     ],
     "ask": [
       "mcp__slack__slack_send_message",
-      "mcp__slack__slack_schedule_message"
+      "mcp__slack__slack_schedule_message",
+      "mcp__runlayer-plugin__slack_send_message__*",
+      "mcp__runlayer-plugin__slack_schedule_message__*"
     ]
   }
 }

@@ -31,20 +31,23 @@ too. That prompt is a backstop, not the go-ahead: get Send first.
 
 ## Slack first
 
-Before anything else, check that the Slack MCP is connected: the tools
-`mcp__slack__slack_search_users` and `mcp__slack__slack_send_message` must
-be available, and `mcp__slack__slack_read_user_profile` (no arguments, which
-reads your own profile) must succeed. If either fails, stop before running
-any check and say:
+Before anything else, check that Slack is reachable through the Runlayer
+plugin: the tools `mcp__runlayer-plugin__slack_search_users__…` and
+`mcp__runlayer-plugin__slack_send_message__…` must be available (the plugin
+appends a generated suffix to each name; load them with ToolSearch), and
+`mcp__runlayer-plugin__slack_read_user_profile__…` (no arguments, which
+reads your own profile) must succeed. A standalone Slack server named
+`slack` (`mcp__slack__…`) works too. If neither is there, stop before
+running any check and say:
 
-> I need the Slack MCP to look people up and send messages, and it isn't
-> connected. Add Mozilla's Slack MCP server (from Runlayer,
-> mozilla.runlayer.com) to Claude Code under the name `slack`, run `/mcp` to
-> sign in, then run me again.
+> I need Slack to look people up and send messages, and it isn't connected.
+> Enable Slack in Runlayer (mozilla.runlayer.com), run `/mcp` to reconnect
+> `runlayer-plugin`, then run me again.
 
-The name matters: the `ask` rule in `.claude/settings.json` only covers
-`mcp__slack__…` tools. Slack tools under any other server name: stop with
-the same message rather than use them.
+The server matters: the `ask` rules in `.claude/settings.json` only cover
+the send and schedule tools of `runlayer-plugin` and `slack`. Slack tools
+under any other server name: stop with the same message rather than use
+them.
 
 ## Which check
 
