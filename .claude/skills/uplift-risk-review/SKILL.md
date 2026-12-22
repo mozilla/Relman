@@ -107,6 +107,24 @@ report is done.
 - **`branch_head`:** the commit read, for the report's last line.
 - **`repo`:** the Firefox checkout, `$REPO` in the commands below.
 
+### Who does the reading
+
+Checking a patch against the branch and main (steps 3 and 4) is long reading
+with a short result. When a run has several bugs that need it, send them to
+subagents in parallel:
+
+- **Facts: the `investigator` agent, with no `model` override** (it runs on
+  Haiku). Does the patch apply, does it match main on this branch's code, is
+  every symbol it uses there, who else calls what it changes, which tests
+  exist. Give it the diff path, the main commits, the branch and numbered
+  questions; say it is read-only, must not rate risk, and must list what it
+  could not determine.
+- **AI conflict resolutions** (`ai_change` with `kind: merge-conflict`): read
+  them here, or with a `general-purpose` agent on `sonnet`, told it is
+  read-only. Not on Haiku.
+- **The rating stays here.** Follow up every "not determined" that could
+  change a rating, and check the line behind any claim a rating rests on.
+
 Each bug's record, and what to do with it:
 
 ### 1. The uplift patch: `uplift`
