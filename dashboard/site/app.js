@@ -206,17 +206,60 @@ function setupCacheSetting() {
 
 // The rows of the page on screen. The notice at the top shows when any row's
 // result is older than CACHE_MS, as it can after sitting on a page, or when
-// refreshing old data is off and results are kept.
+// refreshing old data is off and results are kept. With auto-refresh on, it
+// shows when the last refresh is 5 minutes overdue, meaning refreshes are failing.
 let pageRows = [];
+let startCrashes = null; // reloads the page's crash data, if it has any
 function checkStale() {
   const loaded = pageRows.map((r) => Date.parse(r.result?.ran_at)).filter(Number.isFinite);
-  document.getElementById("stale-banner").hidden = !(Date.now() - Math.min(...loaded) > CACHE_MS);
+  document.getElementById("stale-banner").hidden = !(autoRefresh.checked ? Date.now() - refreshedAt > CACHE_MS + 5 * 60_000 : Date.now() - Math.min(...loaded) > CACHE_MS);
+}
+
+// Auto-refresh, off unless switched on: every CACHE_MS, drops every cached result
+// and reloads what the page has run, in place so open rows stay open.
+const autoRefresh = document.getElementById("auto-refresh-toggle");
+let refreshedAt = Date.now();
+let refreshing = false;
+
+function setupAutoRefresh() {
+  autoRefresh.checked = localStorage.getItem("autorefresh") === "on";
+  autoRefresh.onchange = () => {
+    localStorage.setItem("autorefresh", autoRefresh.checked ? "on" : "off");
+    tick();
+  };
+  // Checks the clock each minute rather than using one long timer, which would
+  // run late after the computer sleeps.
+  setInterval(tick, 60_000);
+}
+
+function tick() {
+  checkStale();
+  if (autoRefresh.checked && (!releases || Date.now() - refreshedAt >= CACHE_MS)) refreshPage();
+}
+
+async function refreshPage() {
+  if (refreshing) return;
+  refreshing = true;
+  const token = renderToken;
+  const latest = await versions.load(true).catch(() => null);
+  refreshing = false;
+  // Offline (as just after waking) or navigated: keep the data. Auto-refresh tries again next minute.
+  if (!latest || token !== renderToken) return;
+  refreshedAt = Date.now();
+  cache.clear();
+  // The checks are built for particular versions, so new ones need a new page.
+  if (JSON.stringify(latest) !== JSON.stringify(releases)) return route();
+  if (pageRows.length) pageRows.forEach((r) => r.result && r.reload());
+  else onTier1Refresh.forEach((f) => f()); // the landing page has only headlines
+  startCrashes?.();
+  checkStale();
 }
 
 async function route() {
   const page = location.hash.slice(1) || "dashboard";
   const token = ++renderToken;
   pageRows = [];
+  startCrashes = null;
   checkStale();
   onTier1Refresh.length = 0;
   const main = document.getElementById("main");
@@ -226,7 +269,10 @@ async function route() {
     // trains. Cached for 30 minutes, so this is usually instant.
     releases = await versions.load();
   } catch (e) {
-    if (token === renderToken) main.replaceChildren(h("p", { class: "error" }, `Could not load the live versions: ${e.message}`));
+    if (token === renderToken) {
+      releases = null; // so the next auto-refresh redraws the page
+      main.replaceChildren(h("p", { class: "error" }, `Could not load the live versions: ${e.message}`));
+    }
     return;
   }
   if (token !== renderToken) return;
@@ -369,6 +415,7 @@ async function renderPage(main, page, token) {
   }
   const crashes = page !== "misc" ? renderCrashes(catalogue.pageChannels(page, releases), token) : null;
   if (crashes) main.append(crashes.el);
+  startCrashes = crashes?.start;
 
   // Tier 1, Tier 2 and crash data all start at once. Only a few Bugzilla
   // requests run at a time (bugzilla.js), so Tier 1 shares them with Tier 2.
@@ -875,8 +922,8 @@ async function renderUpdateBanner() {
 setupTheme();
 setupCacheSetting();
 document.getElementById("settings-button").onclick = () => document.getElementById("settings-dialog").showModal();
-document.getElementById("stale-refresh").onclick = () => pageRows.forEach((r) => r.result && r.reload());
-setInterval(checkStale, 60_000);
+document.getElementById("stale-refresh").onclick = refreshPage;
+setupAutoRefresh();
 
 setupKeyDialog();
 renderAccount();

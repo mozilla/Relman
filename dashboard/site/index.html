@@ -34,10 +34,15 @@
       <div class="setting"><span class="muted">Theme</span><span><button id="theme-toggle" type="button"></button></span></div>
       <h3>Data</h3>
       <div class="setting"><label class="muted" for="cache-toggle">Query result cache</label><span><input type="checkbox" id="cache-toggle"></span></div>
+      <div class="setting"><label class="muted" for="auto-refresh-toggle">Auto-refresh</label><span><input type="checkbox" id="auto-refresh-toggle"></span></div>
       <p class="small muted">
-        On: results older than 30 minutes are fetched again when you open a page.
-        Off: nothing is fetched again until you refresh it. Either way, a notice at the top says
-        when the data on the page is over 30 minutes old.
+        Cache on: results older than 30 minutes are fetched again when you open a page.
+        Cache off: nothing is fetched again until you refresh it.
+      </p>
+      <p class="small muted">
+        Auto-refresh on: everything on the page is fetched again every 30 minutes, whatever the
+        cache setting; a notice at the top appears only if that fails and the data gets over
+        35 minutes old. Auto-refresh off: the notice says when the data is over 30 minutes old.
       </p>
       <menu><button type="submit">Close</button></menu>
     </form>

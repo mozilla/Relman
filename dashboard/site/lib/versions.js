@@ -76,10 +76,10 @@ export function build(train, details, mergeDay) {
   });
 }
 
-export function load() {
+export function load(fresh = false) {
   return cache.getOrRun(["releases"], async () => {
     const [train, details] = await Promise.all([getJson(TRAIN_URL), getJson(PRODUCT_DETAILS_URL)]);
     const schedule = await getJson(SCHEDULE_URL, { params: [["version", train.beta.version]] });
     return build(train, details, schedule.merge_day);
-  }, RELEASES_CACHE_MS);
+  }, RELEASES_CACHE_MS, fresh);
 }

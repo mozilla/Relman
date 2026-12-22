@@ -87,9 +87,12 @@ In the bug tables, a red padlock beside a bug number marks a bug hidden in a
 security group.
 
 Results are kept for 30 minutes; reload the page, or use a row's refresh icon, for fresh ones.
-Each browser tab keeps its own. The **Query result cache** box in the header (on by default)
+Each browser tab keeps its own. The **Query result cache** box in Settings (on by default)
 decides whether older results are fetched again when you open a page; off, they stay until you
 refresh them. A notice at the top, with **Refresh all**, says when the data is over 30 minutes old.
+Turn on **Auto-refresh** in Settings (off by default) to have the page fetch everything again
+every 30 minutes instead; the notice then appears only if that fails and the data gets over
+35 minutes old.
 
 The headline numbers are green under 5, orange from 5 to 10 and red over 10
 (`HEADLINE_*` in `site/app.js`). A partial count (shown as ≥) is only coloured
