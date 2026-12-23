@@ -187,4 +187,6 @@ test("a top crash is over 10 crashes and over 10% of its build", async () => {
   assert.equal(isTopCrash(30, 200), true);
   assert.equal(isTopCrash(10, 50), false); // 20%, but not over 10 crashes
   assert.equal(isTopCrash(30, 400), false); // over 10 crashes, but 7.5%
+  assert.equal(isTopCrash(30, 200, 2), false); // one or two users crashing over and over
+  assert.equal(isTopCrash(30, 200, 3), true);
 });

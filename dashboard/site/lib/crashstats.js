@@ -3,7 +3,7 @@
 // Socorro is asked about the train version's line. It rejects
 // relative dates, so the window start is an absolute timestamp.
 
-import { CRASH_TOP_SIGNATURES, CRASH_WINDOW_DAYS, KNOWN_TOP_CRASHES, NIGHTLY_BUILD_SIGNATURES } from "./config.js";
+import { CRASH_TOP_SIGNATURES, CRASH_WINDOW_DAYS, KNOWN_TOP_CRASHES, NIGHTLY_BUILD_SIGNATURES, TOP_CRASH_MIN_INSTALLS } from "./config.js";
 import { SourceError, cache, getJson } from "./http.js";
 
 const SUPERSEARCH = "https://crash-stats.mozilla.org/api/SuperSearch/";
@@ -56,8 +56,11 @@ async function product(c, name, since) {
   };
 }
 
-// A signature is a "top crash" when it is over 10 crashes and over 10% of its build's.
-export const isTopCrash = (count, total) => count > 10 && count / total > 0.1;
+// A signature is a "top crash" when it is over 10 crashes and over 10% of its
+// build's, from at least TOP_CRASH_MIN_INSTALLS installs. `installs` is null
+// when Socorro gave no count, which leaves the install test out.
+export const isTopCrash = (count, total, installs = null) =>
+  count > 10 && count / total > 0.1 && (installs === null || installs >= TOP_CRASH_MIN_INSTALLS);
 
 const ymd = (ms) => new Date(ms).toISOString().slice(0, 10).replaceAll("-", "");
 
@@ -89,11 +92,14 @@ async function latestAndroidBuilds(c) {
   return r.facets.build_id.map((f) => f.term).sort((a, b) => b - a).slice(0, 2);
 }
 
+const installs = (s) => s.facets?.cardinality_install_time?.value ?? null;
+
 // One build's crashes: its total and top signatures, each with its share of
-// the build's crashes and the latest bug Socorro knows for it.
+// the build's crashes, its distinct installs and the latest bug Socorro knows for it.
 async function nightlyBuild(buildId, product) {
   const data = await getJson(SUPERSEARCH, { params: [["product", product], ["build_id", buildId],
-    ["_results_number", "0"], ["_facets", "signature"], ["_facets_size", String(NIGHTLY_BUILD_SIGNATURES)]] });
+    ["_results_number", "0"], ["_facets", "signature"], ["_facets_size", String(NIGHTLY_BUILD_SIGNATURES)],
+    ["_aggs.signature", "_cardinality.install_time"]] });
   const sigs = data.facets.signature ?? [];
   // Only signatures worth a bug are looked up; a failed lookup just leaves out the bug links.
   const worth = sigs.filter((s) => s.count > 10 && !KNOWN_TOP_CRASHES.includes(s.term)).map((s) => s.term);
@@ -113,8 +119,11 @@ async function nightlyBuild(buildId, product) {
       signature: s.term,
       count: s.count,
       share: data.total ? s.count / data.total : 0,
+      installs: installs(s),
       known: KNOWN_TOP_CRASHES.includes(s.term),
-      top: !KNOWN_TOP_CRASHES.includes(s.term) && isTopCrash(s.count, data.total),
+      top: !KNOWN_TOP_CRASHES.includes(s.term) && isTopCrash(s.count, data.total, installs(s)),
+      // Big enough to be a top crash, but from too few installs.
+      fewInstalls: !KNOWN_TOP_CRASHES.includes(s.term) && isTopCrash(s.count, data.total) && !isTopCrash(s.count, data.total, installs(s)),
       bug: bugs.get(s.term) ?? null,
       url: `${SITE}/signature/?${new URLSearchParams([["signature", s.term], ["build_id", buildId]])}`,
     })),

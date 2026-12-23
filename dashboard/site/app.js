@@ -1,6 +1,6 @@
 import * as bugzilla from "./lib/bugzilla.js";
 import { cache } from "./lib/http.js";
-import { CACHE_MS } from "./lib/config.js";
+import { CACHE_MS, TOP_CRASH_MIN_INSTALLS } from "./lib/config.js";
 import * as catalogue from "./lib/catalogue.js";
 import * as crashstats from "./lib/crashstats.js";
 import * as phabricator from "./lib/phabricator.js";
@@ -851,12 +851,20 @@ function nightlyCrashBlock(d) {
   const cols = d.builds.map((b) => h("div", { class: "crash-product" },
     h("h5", {}, `Build ${b.buildId}`, " ", h("span", { class: "big-inline" }, b.total.toLocaleString()), h("span", { class: "muted small" }, " crashes")),
     b.signatures.length
-      ? h("table", { class: "sigs" }, h("tbody", {}, b.signatures.map((s) => h("tr", {},
+      ? h("table", { class: "sigs" },
+        h("thead", {}, h("tr", {},
+          h("th", { class: "num", title: "Crash reports for this signature on this build" }, "Crashes"),
+          h("th", { class: "num", title: "Share of this build's crash reports" }, "Share"),
+          h("th", { class: "num", title: "Distinct installs that crashed" }, "Installs"),
+          h("th", {}, "Signature"), h("th", {}))),
+        h("tbody", {}, b.signatures.map((s) => h("tr", {},
         h("td", { class: "num" }, s.count.toLocaleString()),
         h("td", { class: "num" }, `${(s.share * 100).toFixed(1)}%`),
+        h("td", { class: "num", title: "Distinct installs that crashed" }, s.installs ?? "?"),
         h("td", {}, extLink(s.url, s.signature)),
         h("td", { class: "sig-tags" },
-          s.top ? h("span", { class: "pill bad", title: "Over 10 crashes and over 10% of this build's" }, "top crash") : null,
+          s.top ? h("span", { class: "pill bad", title: `Over 10 crashes and over 10% of this build's, from ${TOP_CRASH_MIN_INSTALLS} or more installs` }, "top crash") : null,
+          s.fewInstalls ? h("span", { class: "pill count", title: `Would be a top crash, but fewer than ${TOP_CRASH_MIN_INSTALLS} installs crashed: possibly one user or machine` }, "few installs") : null,
           s.known ? h("span", { class: "pill count", title: "Always near the top; not worth a bug of its own" }, "known") : null,
           s.bug ? extLink(`https://bugzilla.mozilla.org/${s.bug}`, `bug ${s.bug}`) : null)))))
       : h("p", { class: "muted" }, "No crash reports for this build yet.")));

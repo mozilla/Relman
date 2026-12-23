@@ -215,6 +215,8 @@ table.bugs td.bug-id a:visited { color: var(--visited); }
 .crash-product { background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; }
 .crash-product h5 { font-size: 14px; margin: 4px 0; }
 table.sigs { font-size: 13px; border-collapse: collapse; width: 100%; }
+table.sigs th { text-align: left; color: var(--muted); font-weight: 500; padding: 3px 6px; border-bottom: 1px solid var(--border); }
+table.sigs th.num { text-align: right; }
 table.sigs td { padding: 3px 6px; border-bottom: 1px solid var(--border); word-break: break-all; }
 table.sigs td.sig-tags { white-space: nowrap; width: 1%; }
 table.sigs td.sig-tags > * { margin-left: 4px; }
