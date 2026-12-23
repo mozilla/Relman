@@ -104,7 +104,7 @@ Per-bug, also note: a wrong bugbug auto-component, cross-links/See-Also, and whe
 Priority order: shipped-channel CLEAR-FUNCTIONAL-REGRESSION first, then REGRESSION-FINDABLE, then VALID-NEW, then regressor-less DUPLICATE pairs.
 
 **Choose the method by the evidence on the bug:**
-- **Attached deterministic testcase + a wide range** (the last known-good version is more than one release before the first bad one, for example "works in ESR"): bisect. Run it automatically if you can (step 2); otherwise give the exact mozregression command. Do not name a candidate from archaeology here.
+- **Attached deterministic testcase + a known or testable good version:** bisect. **Always attempt it** (step 2), however narrow the range, even one release. Archaeology can guide what to look for, but do not name a candidate until the bisect has run or been shown not to work.
 - **No usable testcase:** code archaeology (step 3) is the workhorse. Don't default to a blind mozregression range.
 
 Bug 2107412 is why. Archaeology produced a convincing candidate (2083469), backed by an exact surface-size threshold match and an "in 162, not in ESR 153" containment check. The candidate was wrong. A bisect of the attached testcase found 2038325 in about 8 minutes. The containment check couldn't tell the two apart, because every commit in eight releases passed it. The threshold match proved the mask surface was full-size, not which commit made it so.
@@ -113,13 +113,14 @@ Attempt discovery in this order:
 
 1. **If `regressed_by` is already set — validate, don't repeat.** Pull the named regressor; check version-timing (above) and area plausibility (does it touch code matching the symptom?). Correct it if it's actually a fix-tracking bug, a too-late landing, or the wrong area.
 
-2. **If the bug has an attached deterministic testcase and the range is wider than one release — bisect.**
+2. **If the bug has an attached deterministic testcase — bisect.** This applies to any range width. With no known-good version, test the testcase on older builds to find one.
    - **Automated, when the result can be judged by script.** Judge it by:
      - composited pixels, e.g. a colour that is present only when correct;
      - a JS expression on the page;
      - a crash or hang.
 
      Use `scripts/bisect-check.py` as mozregression's `--command` (setup and options are in its docstring).
+     If the testcase is its own harness (a script that drives Firefox) or the result is not visible in pixels, `--js` or a small check script in the same style is fine.
      1. Save the attachment to its own new directory, `/tmp/claude/bisect-<bug>/testcase/`, and read it before running anything.
      2. **Validate the check first.** Run the script on a known-good build and a known-bad build with `--save`, and look at both images. If it doesn't call both correctly, stop. The bisect would be meaningless.
      3. Run the bisect in the background: `~/.venvs/mozregression/bin/mozregression --good <ver> --persist /tmp/claude/bisect-<bug>/persist --command "<python> -W ignore <skill>/scripts/bisect-check.py '{binary}' --url file://... --pixel-good RRGGBB --log /tmp/claude/bisect-<bug>/oracle.log"`. Quote `{binary}`: the path contains `Firefox Nightly.app`.
@@ -182,8 +183,14 @@ This is the "tell me like the last chemspill" signal (e.g. the 152.0.2 newtab/l1
 
 Two passes: **(1) classify**, then **(2) hunt regressors** on the CLEAR-FUNCTIONAL-REGRESSION / REGRESSION-FINDABLE / VALID-NEW buckets, plus any DUPLICATE pair where neither bug has a regressor (see Finding regressors → prioritize the hunt). Pass 2 is not optional when qualifying bugs exist.
 
+**Bisects are the main session's job, and are not optional.** Subagents don't run them (tell them that, and to hand back "bisect needed" with the testcase and range). Before writing the report:
+
+1. List every bug in the run that needs a regressor hunt and has an attached testcase, whether or not a subagent asked for a bisect or already named a candidate.
+2. Attempt each bisect from the main session, one at a time (step 2), unless it is **Not automatable**.
+3. For each one not completed, say in the bug's row what was tried or why it was not attempted. Never leave it unstated.
+
 - **Small list (≲ 15 bugs):** classify inline one bug at a time, then hunt regressors on the qualifying buckets.
-- **Larger list:** fan out parallel subagents in batches (e.g. ~7–8 bugs each) for pass 1. For pass 2, fan out one focused regressor-hunt subagent per qualifying bug (or small groups of related bugs), each told to pick the method per Finding regressors (bisect when there's an attached deterministic testcase and a wide range, archaeology otherwise) and to label any candidate "candidate". Bisects open Firefox windows and download several GB, so run them one at a time from the main session rather than from parallel subagents. A subagent should hand back "bisect needed", with the testcase URL and range, rather than running one itself. Give every subagent the freshness + version-timing guardrails **and the candidate deep dive (step 0's existing-bug search plus the seven steps)** verbatim — a subagent that returns a candidate without the deep-dive evidence has not finished, so send it back rather than relaying an unverified candidate. Then synthesize.
+- **Larger list:** fan out parallel subagents in batches (e.g. ~7–8 bugs each) for pass 1. For pass 2, fan out one focused regressor-hunt subagent per qualifying bug (or small groups of related bugs), each told to pick the method per Finding regressors (bisect when there's an attached deterministic testcase, archaeology otherwise) and to label any candidate "candidate". Bisects open Firefox windows and download several GB, so run them one at a time from the main session rather than from parallel subagents. A subagent should hand back "bisect needed", with the testcase URL and range, rather than running one itself. Give every subagent the freshness + version-timing guardrails **and the candidate deep dive (step 0's existing-bug search plus the seven steps)** verbatim — a subagent that returns a candidate without the deep-dive evidence has not finished, so send it back rather than relaying an unverified candidate. Then synthesize.
 
 When synthesizing, spot-check any candidate you intend to relay, especially one that contradicts a hypothesis already posted on the bug: re-run steps 1 and 2 yourself. Subagents report plausible-sounding candidates confidently; the containment test and the pre-patch read are cheap enough to repeat and are what catch it.
 
