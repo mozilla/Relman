@@ -293,7 +293,7 @@ const secResolvedMissingVersion = (r, since) => new Query([
   Chart(r.nightly.statusField, "equals", "---"),
   // One row per product: nowords splits on spaces too, so
   // "MailNews Core" would also exclude Core.
-  ...["NSS", "MailNews Core", "Thunderbird", "Calendar", "Firefox for iOS"].map((p) => Chart("product", "notequals", p)),
+  ...["NSS", "MailNews Core", "Thunderbird", "Calendar", "Firefox for iOS", "Chat Core"].map((p) => Chart("product", "notequals", p)),
   ...SEC_MISSING_VERSION_EXCLUDED_COMPONENTS.map(([p, comp]) => notComponent(p, comp)),
 ]);
 
